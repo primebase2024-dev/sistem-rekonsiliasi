@@ -127,7 +127,7 @@ export function Display() {
       .from('rekonsiliasi_ruang')
       .select('id_ruang, nomor_ruang, nama_ruang, status')
       .eq('tenant_id', currentTenantId)
-      .in('status', ['READY', 'SERVING'])
+      .in('status', ['READY', 'SERVING', 'PAUSE'])
       .order('nomor_ruang', { ascending: true })
 
     if (ruangData && ruangData.length > 0) {
