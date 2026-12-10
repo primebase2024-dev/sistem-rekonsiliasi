@@ -229,53 +229,55 @@ export function RuangList() {
       )}
 
       {/* TABEL DAFTAR RUANG */}
-      <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
-        <table className="min-w-full divide-y divide-gray-200">
-          <thead className="bg-gray-50">
-            <tr>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">No</th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nama Ruang</th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Romo</th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Petugas</th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Tipe</th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Aksi</th>
-            </tr>
-          </thead>
-          <tbody className="bg-white divide-y divide-gray-200">
-            {loading ? <tr><td colSpan={7} className="text-center py-8">Memuat...</td></tr> : 
-             ruangList.length === 0 ? <tr><td colSpan={7} className="text-center py-8 text-gray-500">Belum ada ruang.</td></tr> :
-             ruangList.map((ruang) => (
-              <tr key={ruang.id_ruang} className={`hover:bg-gray-50 ${editingId === ruang.id_ruang ? 'bg-yellow-50' : ''}`}>
-                <td className="px-6 py-4 font-bold">{ruang.nomor_ruang}</td>
-                <td className="px-6 py-4">{ruang.nama_ruang}</td>
-                <td className="px-6 py-4 text-gray-700 font-medium">{ruang.romo_nama || '-'}</td>
-                <td className="px-6 py-4 text-gray-500">{ruang.petugas_nama || '-'}</td>
-                <td className="px-6 py-4">
-                  <select value={ruang.is_priority_room ? 'priority' : 'normal'} onChange={(e) => handleTypeChange(ruang.id_ruang, e.target.value === 'priority')} className={`text-xs font-semibold rounded-full px-3 py-1 border-0 cursor-pointer ${ruang.is_priority_room ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}`}>
-                    <option value="normal">Umum</option>
-                    <option value="priority">⭐ Prioritas</option>
-                  </select>
-                </td>
-                <td className="px-6 py-4">
-                  <select value={ruang.status} onChange={(e) => handleStatusChange(ruang.id_ruang, e.target.value)} className={`text-xs font-semibold rounded-full px-3 py-1.5 border-0 cursor-pointer ${ruang.status === 'READY' ? 'bg-green-100 text-green-800' : ruang.status === 'SERVING' ? 'bg-blue-100 text-blue-800' : 'bg-gray-100 text-gray-800'}`}>
-                    <option value="OFFLINE">OFFLINE</option>
-                    <option value="READY">READY</option>
-                    <option value="PAUSE">PAUSE</option>
-                  </select>
-                </td>
-                <td className="px-6 py-4">
-                  <button 
-                    onClick={() => handleEditClick(ruang)}
-                    className="text-indigo-600 hover:text-indigo-900 font-medium text-sm bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded transition"
-                  >
-                    ✏️ Edit
-                  </button>
-                </td>
+      <div className="w-full overflow-x-auto pb-4">
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+          <table className="min-w-full divide-y divide-gray-200">
+            <thead className="bg-gray-50">
+              <tr>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">No</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nama Ruang</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Romo</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Petugas</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Tipe</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Aksi</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody className="bg-white divide-y divide-gray-200">
+              {loading ? <tr><td colSpan={7} className="text-center py-8">Memuat...</td></tr> : 
+              ruangList.length === 0 ? <tr><td colSpan={7} className="text-center py-8 text-gray-500">Belum ada ruang.</td></tr> :
+              ruangList.map((ruang) => (
+                <tr key={ruang.id_ruang} className={`hover:bg-gray-50 ${editingId === ruang.id_ruang ? 'bg-yellow-50' : ''}`}>
+                  <td className="px-6 py-4 font-bold">{ruang.nomor_ruang}</td>
+                  <td className="px-6 py-4">{ruang.nama_ruang}</td>
+                  <td className="px-6 py-4 text-gray-700 font-medium">{ruang.romo_nama || '-'}</td>
+                  <td className="px-6 py-4 text-gray-500">{ruang.petugas_nama || '-'}</td>
+                  <td className="px-6 py-4">
+                    <select value={ruang.is_priority_room ? 'priority' : 'normal'} onChange={(e) => handleTypeChange(ruang.id_ruang, e.target.value === 'priority')} className={`text-xs font-semibold rounded-full px-3 py-1 border-0 cursor-pointer ${ruang.is_priority_room ? 'bg-emerald-100 text-emerald-800' : 'bg-gray-100 text-gray-600'}`}>
+                      <option value="normal">Umum</option>
+                      <option value="priority">⭐ Prioritas</option>
+                    </select>
+                  </td>
+                  <td className="px-6 py-4">
+                    <select value={ruang.status} onChange={(e) => handleStatusChange(ruang.id_ruang, e.target.value)} className={`text-xs font-semibold rounded-full px-3 py-1.5 border-0 cursor-pointer ${ruang.status === 'READY' ? 'bg-green-100 text-green-800' : ruang.status === 'SERVING' ? 'bg-blue-100 text-blue-800' : 'bg-gray-100 text-gray-800'}`}>
+                      <option value="OFFLINE">OFFLINE</option>
+                      <option value="READY">READY</option>
+                      <option value="PAUSE">PAUSE</option>
+                    </select>
+                  </td>
+                  <td className="px-6 py-4">
+                    <button 
+                      onClick={() => handleEditClick(ruang)}
+                      className="text-indigo-600 hover:text-indigo-900 font-medium text-sm bg-indigo-50 hover:bg-indigo-100 px-3 py-1.5 rounded transition"
+                    >
+                      ✏️ Edit
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
     </div>
   )
