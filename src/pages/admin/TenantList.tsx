@@ -153,12 +153,14 @@ export function TenantList() {
     <div className="space-y-6">
       <div className="flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">Kelola Paroki (Multi-Tenant)</h2>
-        <button
-          onClick={() => { setShowForm(!showForm); setInviteResult(null) }}
-          className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-medium transition"
-        >
-          {showForm ? 'Batal' : '+ Daftarkan Paroki & Admin Baru'}
-        </button>
+        {profile?.role === 'ADMINISTRATOR' && (
+          <button
+            onClick={() => { setShowForm(!showForm); setInviteResult(null) }}
+            className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-medium transition"
+          >
+            {showForm ? 'Batal' : '+ Daftarkan Paroki & Admin Baru'}
+          </button>
+        )}
       </div>
 
       {/* HASIL UNDANGAN (Muncul setelah sukses) */}
@@ -188,7 +190,7 @@ export function TenantList() {
       )}
 
       {/* FORM PENDAFTARAN */}
-      {showForm && !inviteResult && (
+      {showForm && !inviteResult && profile?.role === 'ADMINISTRATOR' && (
         <form onSubmit={handleCreateParoki} className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 space-y-4">
           <h3 className="text-lg font-semibold text-gray-900">Form Pendaftaran Paroki Baru</h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
