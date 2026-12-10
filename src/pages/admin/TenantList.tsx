@@ -11,12 +11,16 @@ interface Tenant {
 }
 
 export function TenantList() {
-  useAuth()
+  const { profile } = useAuth()
   const [tenants, setTenants] = useState<Tenant[]>([])
   const [loading, setLoading] = useState(true)
   const [showForm, setShowForm] = useState(false)
   const [processing, setProcessing] = useState(false)
   
+  // State baru untuk hasil undangan
+  const [inviteResult, setInviteResult] = useState<string | null>(null)
+  const [copyStatus, setCopyStatus] = useState('')
+
   const [formData, setFormData] = useState({ 
     nama_paroki: '', 
     admin_email: '', 
@@ -32,7 +36,7 @@ export function TenantList() {
     const { data, error } = await supabase
       .from('tenants')
       .select('id, nama_paroki, created_at, is_active, deleted_at')
-      .order('is_active', { ascending: true }) // Nonaktif di bawah
+      .order('is_active', { ascending: true }) 
       .order('created_at', { ascending: false })
     
     if (!error && data) setTenants(data)
@@ -41,7 +45,13 @@ export function TenantList() {
 
   async function handleCreateParoki(e: FormEvent) {
     e.preventDefault()
+    if (!profile?.id) {
+      alert('Sesi admin tidak valid.')
+      return
+    }
+
     setProcessing(true)
+    setInviteResult(null)
 
     try {
       // 1. Buat Paroki (Tenant) Baru
@@ -53,22 +63,36 @@ export function TenantList() {
 
       if (tenantError) throw tenantError
 
-      // 2. Panggil Edge Function untuk simpan undangan & kirim email
-      const { data, error: fnError } = await supabase.functions.invoke('invite-user', {
-        body: {
+      // 2. Simpan Undangan ke Database (Menggantikan Edge Function)
+      const { error: inviteError } = await supabase
+        .from('user_invites')
+        .insert({
           email: formData.admin_email,
           full_name: formData.admin_name,
           role: 'ADMIN',
-          tenant_id: tenantData.id
-        }
-      })
+          tenant_id: tenantData.id,
+          invited_by: profile.id,
+          status: 'PENDING'
+        })
 
-      if (fnError) throw new Error(fnError.message)
-      if (!data.success) throw new Error(data.error)
+      if (inviteError) throw inviteError
 
-      alert(`✅ BERHASIL!\n\nParoki "${formData.nama_paroki}" telah dibuat.\nEmail undangan otomatis telah dikirim ke ${formData.admin_email}.\n\nMereka tinggal klik link di email untuk membuat password.`)
-      
-      setShowForm(false)
+      // 3. Buat Pesan untuk Clipboard
+      const registerUrl = `${window.location.origin}/register`
+      const message = `Salve *${formData.admin_name}*,\n\nAnda diundang untuk menjadi *ADMIN* paroki baru *"${formData.nama_paroki}"* di Sistem Antrian Rekonsiliasi.\n\nSilakan lakukan pendaftaran menggunakan email ini: \n *${formData.admin_email}*\n\nLink Pendaftaran:\n*${registerUrl}*\n\n Selamat melayani. Berkah Dalem.`
+
+      setInviteResult(message)
+
+      // Auto-copy ke clipboard
+      try {
+        await navigator.clipboard.writeText(message)
+        setCopyStatus('Pesan Tersalin!')
+        setTimeout(() => setCopyStatus(''), 3000)
+      } catch (err) {
+        console.log('Gagal auto-copy')
+      }
+
+      // Reset form (biarkan showForm true agar user bisa lihat hasil copy)
       setFormData({ nama_paroki: '', admin_email: '', admin_name: '' })
       fetchTenants()
       
@@ -79,9 +103,14 @@ export function TenantList() {
     }
   }
 
-  // FUNGSI BARU: Nonaktifkan Paroki (Soft Delete)
+  function handleCopyLink(text: string) {
+    navigator.clipboard.writeText(text)
+    setCopyStatus('Pesan Tersalin!')
+    setTimeout(() => setCopyStatus(''), 2000)
+  }
+
   async function handleDeactivateTenant(id: string, nama_paroki: string) {
-    if (!confirm(`️ PERINGATAN PENTING!\n\nAnda akan MENONAKTIFKAN Paroki "${nama_paroki}".\n\nDampak:\n• Semua user di paroki ini tidak bisa login\n• Paroki tidak akan muncul di dashboard\n• Data historis TETAP TERSIMPAN untuk audit\n\nLanjutkan?`)) return
+    if (!confirm(`⚠️ PERINGATAN PENTING!\n\nAnda akan MENONAKTIFKAN Paroki "${nama_paroki}".\n\nDampak:\n• Semua user di paroki ini tidak bisa login\n• Paroki tidak akan muncul di dashboard\n• Data historis TETAP TERSIMPAN untuk audit\n\nLanjutkan?`)) return
 
     setProcessing(true)
     try {
@@ -99,7 +128,6 @@ export function TenantList() {
     }
   }
 
-  // FUNGSI BARU: Aktifkan Kembali Paroki
   async function handleActivateTenant(id: string, nama_paroki: string) {
     if (!confirm(`Aktifkan kembali Paroki "${nama_paroki}"?\n\nCatatan: User di paroki ini tetap nonaktif sampai diaktifkan manual satu per satu.`)) return
 
@@ -119,49 +147,6 @@ export function TenantList() {
     }
   }
 
-  // FUNGSI BARU: Hard Delete (Hanya untuk paroki yang benar-benar kosong)
-  async function handleHardDeleteTenant(id: string, nama_paroki: string) {
-    // Validasi ekstra keras
-    const confirmationText = `HAPUS PERMANEN`
-    const userInput = prompt(
-      `🚨 INI ADALAH OPERASI BERBAHAYA! 🚨\n\n` +
-      `Anda akan MENGHAPUS PERMANEN Paroki "${nama_paroki}" beserta SEMUA datanya.\n\n` +
-      `Tindakan ini TIDAK DAPAT DIBATALKAN.\n\n` +
-      `Ketik "${confirmationText}" (tanpa tanda kutip) untuk konfirmasi:`
-    )
-
-    if (userInput !== confirmationText) {
-      alert('Operasi dibatalkan.')
-      return
-    }
-
-    setProcessing(true)
-    try {
-      // Cek dulu apakah paroki ini benar-benar kosong
-      const { data: stats } = await supabase.rpc('check_tenant_usage', { tenant_id: id })
-      
-      if (stats && (stats as any).has_data) {
-        throw new Error(
-          `Paroki masih memiliki data:\n` +
-          `- ${stats.sessions || 0} sesi\n` +
-          `- ${stats.users || 0} user\n` +
-          `- ${stats.participants || 0} peserta\n\n` +
-          `Nonaktifkan paroki terlebih dahulu, atau hapus semua data manual.`
-        )
-      }
-
-      const { error } = await supabase.from('tenants').delete().eq('id', id)
-      if (error) throw error
-      
-      alert(`Paroki "${nama_paroki}" berhasil dihapus permanen.`)
-      fetchTenants()
-    } catch (err: any) {
-      alert('Gagal menghapus: ' + err.message)
-    } finally {
-      setProcessing(false)
-    }
-  }
-
   if (loading && tenants.length === 0) return <div className="text-center py-10">Memuat data...</div>
 
   return (
@@ -169,14 +154,41 @@ export function TenantList() {
       <div className="flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">Kelola Paroki (Multi-Tenant)</h2>
         <button
-          onClick={() => setShowForm(!showForm)}
+          onClick={() => { setShowForm(!showForm); setInviteResult(null) }}
           className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-medium transition"
         >
           {showForm ? 'Batal' : '+ Daftarkan Paroki & Admin Baru'}
         </button>
       </div>
 
-      {showForm && (
+      {/* HASIL UNDANGAN (Muncul setelah sukses) */}
+      {inviteResult && (
+        <div className="bg-green-50 border border-green-200 rounded-xl p-6 space-y-4">
+          <div className="flex items-start gap-3">
+            <div className="text-3xl">✅</div>
+            <div>
+              <h3 className="text-lg font-bold text-green-900">Paroki Berhasil Dibuat!</h3>
+              <p className="text-sm text-green-700 mt-1">Pesan undangan di bawah ini telah otomatis disalin. Silakan tempel (paste) di WhatsApp ke Admin Paroki tersebut.</p>
+            </div>
+          </div>
+          <div className="bg-white border border-green-300 rounded-lg p-4 shadow-sm">
+            <p className="text-sm text-gray-800 whitespace-pre-wrap font-sans leading-relaxed">
+              {inviteResult}
+            </p>
+          </div>
+          <div className="flex justify-end">
+            <button 
+              onClick={() => handleCopyLink(inviteResult)}
+              className="bg-green-600 hover:bg-green-700 text-white text-sm font-medium px-4 py-2 rounded-lg transition flex items-center gap-2"
+            >
+              📋 {copyStatus || 'Salin Pesan'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* FORM PENDAFTARAN */}
+      {showForm && !inviteResult && (
         <form onSubmit={handleCreateParoki} className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 space-y-4">
           <h3 className="text-lg font-semibold text-gray-900">Form Pendaftaran Paroki Baru</h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -219,12 +231,13 @@ export function TenantList() {
           </div>
           <div className="flex justify-end pt-2">
             <button type="submit" disabled={processing} className="bg-green-600 hover:bg-green-700 disabled:bg-gray-300 text-white px-6 py-2 rounded-lg font-medium transition">
-              {processing ? 'Memproses...' : 'Daftarkan Paroki & Kirim Undangan'}
+              {processing ? 'Memproses...' : 'Daftarkan Paroki & Salin Pesan'}
             </button>
           </div>
         </form>
       )}
 
+      {/* TABEL DAFTAR PAROKI */}
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
         <div className="px-6 py-4 border-b border-gray-200 flex justify-between items-center">
           <h3 className="text-lg font-semibold text-gray-900">Daftar Paroki</h3>
@@ -257,18 +270,13 @@ export function TenantList() {
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap">
                       {t.is_active === false ? (
-                        <span className="px-2 py-1 text-xs font-semibold rounded-full bg-red-100 text-red-800">
-                          Nonaktif
-                        </span>
+                        <span className="px-2 py-1 text-xs font-semibold rounded-full bg-red-100 text-red-800">Nonaktif</span>
                       ) : (
-                        <span className="px-2 py-1 text-xs font-semibold rounded-full bg-green-100 text-green-800">
-                          Aktif
-                        </span>
+                        <span className="px-2 py-1 text-xs font-semibold rounded-full bg-green-100 text-green-800">Aktif</span>
                       )}
                     </td>
                     <td className="px-6 py-4 whitespace-nowrap text-sm space-x-2">
                       {t.is_active === false ? (
-                        // Tombol untuk paroki nonaktif
                         <>
                           <button 
                             onClick={() => handleActivateTenant(t.id, t.nama_paroki)} 
@@ -277,17 +285,8 @@ export function TenantList() {
                           >
                             ✓ Aktifkan Kembali
                           </button>
-                          <button 
-                            onClick={() => handleHardDeleteTenant(t.id, t.nama_paroki)} 
-                            disabled={processing}
-                            className="text-red-700 hover:text-red-900 font-medium bg-red-50 hover:bg-red-100 px-3 py-1.5 rounded transition disabled:opacity-50"
-                            title="Hapus permanen (hanya untuk paroki kosong)"
-                          >
-                            🗑️ Hapus Permanen
-                          </button>
                         </>
                       ) : (
-                        // Tombol untuk paroki aktif
                         <button 
                           onClick={() => handleDeactivateTenant(t.id, t.nama_paroki)} 
                           disabled={processing}
@@ -303,14 +302,6 @@ export function TenantList() {
             </tbody>
           </table>
         </div>
-      </div>
-
-      {/* Info Box */}
-      <div className="bg-amber-50 border-l-4 border-amber-400 p-4 rounded-lg">
-        <p className="text-sm text-amber-800">
-          <strong>ℹ️ Penting:</strong> Tombol "Hapus Paroki" telah diganti menjadi "Nonaktifkan" untuk keamanan data. 
-          Paroki yang dinonaktifkan tidak bisa digunakan lagi, tapi data historisnya tetap tersimpan untuk keperluan audit dan laporan.
-        </p>
       </div>
     </div>
   )
