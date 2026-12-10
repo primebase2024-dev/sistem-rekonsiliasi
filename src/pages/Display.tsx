@@ -105,7 +105,8 @@ export function Display() {
       const { data: ruangData } = await supabase
         .from('rekonsiliasi_ruang')
         .select('id_ruang, nomor_ruang, nama_ruang, status')
-        .eq('id_sesi', sesi.id_sesi)
+        .eq('tenant_id', currentTenantId)
+        .in('status', ['READY', 'SERVING', 'PAUSE']) 
         .order('nomor_ruang', { ascending: true })
 
       if (ruangData && ruangData.length > 0) {
