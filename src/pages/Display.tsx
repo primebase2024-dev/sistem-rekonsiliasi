@@ -62,7 +62,7 @@ export function Display() {
     return
   }
 
-  // ✅ PERBAIKAN 1: Tambahkan relasi ke tabel tenants untuk nama_paroki
+  // ✅ LANGKAH 1: Ambil data sesi + pekan (TANPA join tenants)
   const { data: sesiData, error } = await supabase
     .from('rekonsiliasi_sesi')
     .select(`
@@ -72,8 +72,8 @@ export function Display() {
       jam_mulai, 
       jam_selesai, 
       sesi,
-      rekonsiliasi_pekan(nama_pekan),
-      tenants(nama_paroki)
+      tenant_id,
+      rekonsiliasi_pekan(nama_pekan)
     `)
     .eq('status', 'OPEN')
     .eq('tenant_id', currentTenantId)
@@ -83,9 +83,6 @@ export function Display() {
     console.error("Error fetching sesi:", error)
     return
   }
-
-  // ✅ DEBUG: Lihat struktur data yang diterima
-  console.log('🔍 sesiData:', sesiData)
 
   if (sesiData && sesiData.length > 1) {
     setErrorMessage("⚠️ PERINGATAN: Ditemukan lebih dari 1 Sesi berstatus OPEN. Harap nonaktifkan (CLOSE) salah satu sesi di menu Admin.")
@@ -97,18 +94,17 @@ export function Display() {
 
   if (sesiData && sesiData.length === 1) {
     const sesi = sesiData[0]
-    
-    // ✅ PERBAIKAN 2: Akses rekonsiliasi_pekan sebagai OBJEK (bukan array)
     const pekanData = sesi.rekonsiliasi_pekan as any
-    const tenantsData = sesi.tenants as any
 
-    // ✅ PERBAIKAN 3: Ambil nama_paroki dari tenants (lebih reliable)
-    const namaParoki = tenantsData?.nama_paroki || 'Paroki'
+    // ✅ LANGKAH 2: Ambil nama_paroki dari tabel tenants secara terpisah
+    const { data: tenantData } = await supabase
+      .from('tenants')
+      .select('nama_paroki')
+      .eq('id', currentTenantId)
+      .single()
+
+    const namaParoki = tenantData?.nama_paroki || 'Paroki'
     const namaPekan = pekanData?.nama_pekan || 'Sesi'
-
-    console.log('🔍 namaParoki:', namaParoki)
-    console.log('🔍 namaPekan:', namaPekan)
-    console.log('🔍 sesi:', sesi)
 
     setInfoSesi({
       nama_paroki: namaParoki,
@@ -126,7 +122,7 @@ export function Display() {
       .eq('status', 'WAITING')
     setTotalWaiting(count || 0)
 
-    // ✅ PERBAIKAN 4: Ambil ruang berdasarkan tenant_id (bukan id_sesi)
+    // ✅ LANGKAH 3: Ambil ruang berdasarkan tenant_id
     const { data: ruangData } = await supabase
       .from('rekonsiliasi_ruang')
       .select('id_ruang, nomor_ruang, nama_ruang, status')
