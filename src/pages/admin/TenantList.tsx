@@ -45,6 +45,11 @@ export function TenantList() {
 
   async function handleCreateParoki(e: FormEvent) {
     e.preventDefault()
+    if (profile?.role !== 'ADMINISTRATOR') {
+      alert('⛔ AKSES DITOLAK!\n\nHanya user dengan role ADMINISTRATOR yang berhak mendaftarkan paroki baru.')
+      return
+    }
+    
     if (!profile?.id) {
       alert('Sesi admin tidak valid.')
       return
