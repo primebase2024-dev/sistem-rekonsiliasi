@@ -53,101 +53,125 @@ export function Display() {
   }, [])
 
   async function fetchData() {
-    setErrorMessage('')
+  setErrorMessage('')
 
-    const currentTenantId = profile?.tenant_id || searchParams.get('tenant_id')
+  const currentTenantId = profile?.tenant_id || searchParams.get('tenant_id')
 
-    if (!currentTenantId) {
-      setErrorMessage("Akses Ditolak: Tidak ada ID Paroki. Silakan Login atau gunakan URL dengan parameter ?tenant_id=")
-      return
-    }
-
-    const { data: sesiData, error } = await supabase
-      .from('rekonsiliasi_sesi')
-      .select('id_sesi, hari, tanggal, jam_mulai, jam_selesai, rekonsiliasi_pekan(nama_paroki, nama_pekan)')
-      .eq('status', 'OPEN')
-      .eq('tenant_id', currentTenantId)
-      .order('tanggal', { ascending: true })
-
-    if (error) {
-      console.error("Error fetching sesi:", error)
-      return
-    }
-
-    if (sesiData && sesiData.length > 1) {
-      setErrorMessage("⚠️ PERINGATAN: Ditemukan lebih dari 1 Sesi berstatus OPEN. Harap nonaktifkan (CLOSE) salah satu sesi di menu Admin.")
-      setRuangList([])
-      setDeferredList([])
-      setTotalWaiting(0)
-      return
-    }
-
-    if (sesiData && sesiData.length === 1) {
-      const sesi = sesiData[0]
-      const pekanData = (sesi.rekonsiliasi_pekan as any)?.[0]
-
-      setInfoSesi({
-        nama_paroki: pekanData?.nama_paroki || 'Paroki',
-        sesi: (pekanData?.nama_pekan || 'Sesi') + ' - ' + sesi.hari,
-        hari: sesi.hari || '',
-        tanggal: sesi.tanggal || '',
-        jam_mulai: sesi.jam_mulai || '',
-        jam_selesai: sesi.jam_selesai || ''
-      })
-
-      const { count } = await supabase
-        .from('rekonsiliasi_peserta')
-        .select('*', { count: 'exact', head: true })
-        .eq('id_sesi', sesi.id_sesi)
-        .eq('status', 'WAITING')
-      setTotalWaiting(count || 0)
-
-      const { data: ruangData } = await supabase
-        .from('rekonsiliasi_ruang')
-        .select('id_ruang, nomor_ruang, nama_ruang, status')
-        .eq('tenant_id', currentTenantId)
-        .in('status', ['READY', 'SERVING', 'PAUSE']) 
-        .order('nomor_ruang', { ascending: true })
-
-      if (ruangData && ruangData.length > 0) {
-        const ruangIds = ruangData.map((r: any) => r.id_ruang)
-        
-        // PERUBAHAN UTAMA: Menambahkan prefix, is_priority, dan pengurutan prioritas
-        const { data: pesertaData } = await supabase
-          .from('rekonsiliasi_peserta')
-          .select('id_peserta, nomor_antrian, prefix, is_priority, status, id_ruang')
-          .in('id_ruang', ruangIds)
-          .in('status', ['ALLOCATED', 'CALLED', 'SERVING'])
-          .order('is_priority', { ascending: false }) // P (true) akan muncul sebelum A (false)
-          .order('nomor_antrian', { ascending: true }) // Lalu diurutkan berdasarkan nomor
-
-        const { data: deferData } = await supabase
-          .from('rekonsiliasi_peserta')
-          .select('id_peserta, nomor_antrian, prefix, is_priority, status, id_ruang')
-          .in('id_ruang', ruangIds)
-          .eq('status', 'DEFERRED')
-          .eq('deferred_ready', true)
-          .order('is_priority', { ascending: false })
-          .order('nomor_antrian', { ascending: true })
-
-        const mappedRuang: Ruang[] = ruangData.map((r: any) => ({
-          ...r,
-          peserta: (pesertaData || []).filter((p: any) => p.id_ruang === r.id_ruang)
-        }))
-
-        setRuangList(mappedRuang)
-        setDeferredList(deferData || [])
-      } else {
-        setRuangList([])
-        setDeferredList([])
-      }
-    } else {
-      setInfoSesi({ nama_paroki: 'Belum Ada Sesi', sesi: '', hari: '', tanggal: '', jam_mulai: '', jam_selesai: '' })
-      setTotalWaiting(0)
-      setRuangList([])
-      setDeferredList([])
-    }
+  if (!currentTenantId) {
+    setErrorMessage("Akses Ditolak: Tidak ada ID Paroki. Silakan Login atau gunakan URL dengan parameter ?tenant_id=")
+    return
   }
+
+  // ✅ PERBAIKAN 1: Tambahkan relasi ke tabel tenants untuk nama_paroki
+  const { data: sesiData, error } = await supabase
+    .from('rekonsiliasi_sesi')
+    .select(`
+      id_sesi, 
+      hari, 
+      tanggal, 
+      jam_mulai, 
+      jam_selesai, 
+      sesi,
+      rekonsiliasi_pekan(nama_pekan),
+      tenants(nama_paroki)
+    `)
+    .eq('status', 'OPEN')
+    .eq('tenant_id', currentTenantId)
+    .order('tanggal', { ascending: true })
+
+  if (error) {
+    console.error("Error fetching sesi:", error)
+    return
+  }
+
+  // ✅ DEBUG: Lihat struktur data yang diterima
+  console.log('🔍 sesiData:', sesiData)
+
+  if (sesiData && sesiData.length > 1) {
+    setErrorMessage("⚠️ PERINGATAN: Ditemukan lebih dari 1 Sesi berstatus OPEN. Harap nonaktifkan (CLOSE) salah satu sesi di menu Admin.")
+    setRuangList([])
+    setDeferredList([])
+    setTotalWaiting(0)
+    return
+  }
+
+  if (sesiData && sesiData.length === 1) {
+    const sesi = sesiData[0]
+    
+    // ✅ PERBAIKAN 2: Akses rekonsiliasi_pekan sebagai OBJEK (bukan array)
+    const pekanData = sesi.rekonsiliasi_pekan as any
+    const tenantsData = sesi.tenants as any
+
+    // ✅ PERBAIKAN 3: Ambil nama_paroki dari tenants (lebih reliable)
+    const namaParoki = tenantsData?.nama_paroki || 'Paroki'
+    const namaPekan = pekanData?.nama_pekan || 'Sesi'
+
+    console.log('🔍 namaParoki:', namaParoki)
+    console.log('🔍 namaPekan:', namaPekan)
+    console.log('🔍 sesi:', sesi)
+
+    setInfoSesi({
+      nama_paroki: namaParoki,
+      sesi: `${namaPekan} - ${sesi.hari || ''}`,
+      hari: sesi.hari || '',
+      tanggal: sesi.tanggal || '',
+      jam_mulai: sesi.jam_mulai || '',
+      jam_selesai: sesi.jam_selesai || ''
+    })
+
+    const { count } = await supabase
+      .from('rekonsiliasi_peserta')
+      .select('*', { count: 'exact', head: true })
+      .eq('id_sesi', sesi.id_sesi)
+      .eq('status', 'WAITING')
+    setTotalWaiting(count || 0)
+
+    // ✅ PERBAIKAN 4: Ambil ruang berdasarkan tenant_id (bukan id_sesi)
+    const { data: ruangData } = await supabase
+      .from('rekonsiliasi_ruang')
+      .select('id_ruang, nomor_ruang, nama_ruang, status')
+      .eq('tenant_id', currentTenantId)
+      .in('status', ['READY', 'SERVING'])
+      .order('nomor_ruang', { ascending: true })
+
+    if (ruangData && ruangData.length > 0) {
+      const ruangIds = ruangData.map((r: any) => r.id_ruang)
+      
+      const { data: pesertaData } = await supabase
+        .from('rekonsiliasi_peserta')
+        .select('id_peserta, nomor_antrian, prefix, is_priority, status, id_ruang')
+        .in('id_ruang', ruangIds)
+        .in('status', ['ALLOCATED', 'CALLED', 'SERVING'])
+        .order('is_priority', { ascending: false })
+        .order('nomor_antrian', { ascending: true })
+
+      const { data: deferData } = await supabase
+        .from('rekonsiliasi_peserta')
+        .select('id_peserta, nomor_antrian, prefix, is_priority, status, id_ruang')
+        .in('id_ruang', ruangIds)
+        .eq('status', 'DEFERRED')
+        .eq('deferred_ready', true)
+        .order('is_priority', { ascending: false })
+        .order('nomor_antrian', { ascending: true })
+
+      const mappedRuang: Ruang[] = ruangData.map((r: any) => ({
+        ...r,
+        peserta: (pesertaData || []).filter((p: any) => p.id_ruang === r.id_ruang)
+      }))
+
+      setRuangList(mappedRuang)
+      setDeferredList(deferData || [])
+    } else {
+      setRuangList([])
+      setDeferredList([])
+    }
+  } else {
+    setInfoSesi({ nama_paroki: 'Belum Ada Sesi', sesi: '', hari: '', tanggal: '', jam_mulai: '', jam_selesai: '' })
+    setTotalWaiting(0)
+    setRuangList([])
+    setDeferredList([])
+  }
+}
 
   // Fungsi format nomor yang baru (Mendukung Prefix A dan P)
   const formatNomor = (peserta: Peserta) => {
