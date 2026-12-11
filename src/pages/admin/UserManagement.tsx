@@ -7,7 +7,7 @@ interface Profile {
   full_name: string
   email?: string
   role: string
-  is_active?: boolean // Ditambahkan untuk fitur nonaktifkan
+  is_active?: boolean
 }
 
 interface Invite {
@@ -18,6 +18,7 @@ interface Invite {
   status: string
   created_at: string
   invited_by?: string
+  tenant_id?: string
 }
 
 export function UserManagement() {
@@ -33,10 +34,14 @@ export function UserManagement() {
   const [inviteResult, setInviteResult] = useState<string | null>(null)
   const [copyStatus, setCopyStatus] = useState('')
 
-  // State baru untuk Edit User & Reset Password
+  // State untuk Edit User & Reset Password
   const [processing, setProcessing] = useState(false)
   const [editingUserId, setEditingUserId] = useState<string | null>(null)
   const [editFormData, setEditFormData] = useState({ role: '', is_active: true })
+
+  // State untuk Reset Password Message
+  const [resetMessage, setResetMessage] = useState<string | null>(null)
+  const [resetTargetEmail, setResetTargetEmail] = useState<string>('')
 
   useEffect(() => {
     if (profile?.tenant_id) {
@@ -47,7 +52,6 @@ export function UserManagement() {
   async function fetchData() {
     setLoading(true)
     
-    // 1. Ambil user aktif (tambahkan is_active)
     const { data: usersData, error: usersError } = await supabase
       .from('profiles')
       .select('id, full_name, email, role, is_active') 
@@ -56,7 +60,6 @@ export function UserManagement() {
 
     if (usersError) console.error('Error fetching users:', usersError)
 
-    // 2. Ambil undangan
     const { data: invitesData, error: invitesError } = await supabase
       .from('user_invites')
       .select('*') 
@@ -75,6 +78,18 @@ export function UserManagement() {
     if (!inviterId) return 'Sistem / Data Lama'
     const inviter = users.find(u => u.id === inviterId)
     return inviter ? inviter.full_name : 'Admin (ID tidak dikenal)'
+  }
+
+  // Fungsi helper untuk generate pesan undangan
+  function generateInviteMessage(fullName: string, email: string, role: string) {
+    const registerUrl = `${window.location.origin}/register`
+    return `Salve *${fullName}*,\n\nAnda diundang untuk menjadi *${role}* di Sistem Antrian Rekonsiliasi.\n\nSilakan lakukan pendaftaran menggunakan email ini: \n *${email}*\n\nLink Pendaftaran:\n*${registerUrl}*\n\nSelamat melayani. Berkah Dalem.`
+  }
+
+  // Fungsi helper untuk generate pesan Reset Password
+  function generateResetMessage(fullName: string, email: string) {
+    const loginUrl = `${window.location.origin}/login`
+    return `Salve *${fullName}*,\n\nPassword akun Anda telah direset oleh Admin.\n\nSilakan buka link berikut untuk membuat password baru:\n*${loginUrl}*\n\nKemudian klik tombol *"Lupa Password?"* dan masukkan email:\n*${email}*\n\nLink reset akan dikirim ke email Anda. Buat password baru dan segera login.\n\nSelamat melayani. Berkah Dalem.`
   }
 
   async function handleInvite(e: FormEvent) {
@@ -98,15 +113,13 @@ export function UserManagement() {
 
       if (dbError) throw new Error(dbError.message)
 
-      const registerUrl = `${window.location.origin}/register`
-      const message = `Salve *${inviteData.full_name}*,\n\nAnda diundang untuk menjadi *${inviteData.role}* di Sistem Antrian Rekonsiliasi.\n\nSilakan lakukan pendaftaran menggunakan email ini: \n *${inviteData.email}*\n\nLink Pendaftaran:\n*${registerUrl}*\n\n Selamat melayani. Berkah Dalem.`
-
+      const message = generateInviteMessage(inviteData.full_name, inviteData.email, inviteData.role)
       setInviteResult(message)
 
       try {
         await navigator.clipboard.writeText(message)
         setCopyStatus('Pesan Tersalin!')
-        setTimeout(() => setCopyStatus(''), 2000)
+        setTimeout(() => setCopyStatus(''), 3000)
       } catch (err) {
         console.log('Gagal auto-copy')
       }
@@ -127,23 +140,59 @@ export function UserManagement() {
     fetchData()
   }
 
-  // --- FITUR BARU: RESET PASSWORD ---
+  // Fungsi baru: Salin ulang pesan undangan dari tabel "Menunggu Pendaftaran"
+  async function handleResendInvite(invite: Invite) {
+    const message = generateInviteMessage(
+      invite.full_name || 'Petugas', 
+      invite.email, 
+      invite.role
+    )
+    setInviteResult(message)
+    setCopyStatus('')
+    
+    try {
+      await navigator.clipboard.writeText(message)
+      setCopyStatus('Pesan Tersalin!')
+      setTimeout(() => setCopyStatus(''), 3000)
+    } catch (err) {
+      console.log('Gagal auto-copy')
+    }
+    
+    // Scroll ke atas agar user melihat pesan
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  // Fungsi baru: Reset Password via salin pesan
   async function handleResetPassword(email: string, fullName: string) {
     if (!email) {
       alert('User ini tidak memiliki email yang terdaftar.')
       return
     }
-    if (!confirm(`Kirim link reset password ke email ${email} untuk ${fullName}?\n\nPetunjuk: Buka inbox email tersebut, klik linknya, dan buat password baru.`)) return
-    
+    if (!confirm(`Kirim link reset password ke email ${email} untuk ${fullName}?\n\nSistem akan mengirim email berisi link reset, dan pesan instruksi akan disalin ke clipboard Anda.`)) return
+
     setProcessing(true)
     try {
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${window.location.origin}/`, // Akan mengarah ke halaman dengan hash reset dari Supabase
+        redirectTo: `${window.location.origin}/`,
       })
       
       if (error) throw error
       
-      alert(`✅ Berhasil!\n\nLink reset password telah dikirim ke ${email}.\nSilakan cek inbox/spam email tersebut untuk mengatur password baru.`)
+      // Generate pesan yang bisa disalin
+      const message = generateResetMessage(fullName, email)
+      setResetMessage(message)
+      setResetTargetEmail(email)
+      
+      try {
+        await navigator.clipboard.writeText(message)
+        setCopyStatus('Pesan Tersalin!')
+        setTimeout(() => setCopyStatus(''), 3000)
+      } catch (err) {
+        console.log('Gagal auto-copy')
+      }
+      
+      // Scroll ke atas
+      window.scrollTo({ top: 0, behavior: 'smooth' })
     } catch (err: any) {
       alert('Gagal mengirim link reset: ' + err.message)
     } finally {
@@ -151,7 +200,6 @@ export function UserManagement() {
     }
   }
 
-  // --- FITUR BARU: UPDATE ROLE & STATUS ---
   async function handleUpdateUser(userId: string) {
     setProcessing(true)
     try {
@@ -195,13 +243,18 @@ export function UserManagement() {
 
   return (
     <div className="space-y-6">
+      {/* HEADER - Tombol selalu terlihat */}
       <div className="flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">Kelola User & Undangan</h2>
         <button
-          onClick={() => { setShowInviteForm(!showInviteForm); setInviteResult(null) }}
+          onClick={() => { 
+            setShowInviteForm(!showInviteForm)
+            setInviteResult(null)
+            setResetMessage(null)
+          }}
           className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-medium transition"
         >
-          {showInviteForm ? 'Batal' : '+ Undang User Baru'}
+          {showInviteForm && !inviteResult ? 'Batal' : '+ Undang User Baru'}
         </button>
       </div>
 
@@ -209,14 +262,20 @@ export function UserManagement() {
         <strong>Cara Kerja:</strong> Masukkan Nama dan Email petugas. Sistem akan menyimpan data undangan dan menyalin <strong>Pesan Undangan Lengkap</strong> ke clipboard Anda.
       </div>
 
-      {/* --- HASIL UNDANGAN --- */}
+      {/* HASIL UNDANGAN ATAU RESET PASSWORD */}
       {inviteResult && (
         <div className="bg-green-50 border border-green-200 rounded-xl p-6 space-y-4">
           <div className="flex items-start gap-3">
             <div className="text-3xl">✅</div>
             <div>
-              <h3 className="text-lg font-bold text-green-900">Undangan Berhasil Disimpan!</h3>
-              <p className="text-sm text-green-700 mt-1">Pesan di bawah ini telah otomatis disalin. Silakan tempel (paste) di WhatsApp.</p>
+              <h3 className="text-lg font-bold text-green-900">
+                {resetMessage ? 'Link Reset Password Terkirim!' : 'Undangan Berhasil Disimpan!'}
+              </h3>
+              <p className="text-sm text-green-700 mt-1">
+                {resetMessage 
+                  ? `Email reset password telah dikirim ke ${resetTargetEmail}. Pesan instruksi di bawah ini telah otomatis disalin.`
+                  : 'Pesan di bawah ini telah otomatis disalin. Silakan tempel (paste) di WhatsApp.'}
+              </p>
             </div>
           </div>
           <div className="bg-white border border-green-300 rounded-lg p-4 shadow-sm">
@@ -235,7 +294,7 @@ export function UserManagement() {
         </div>
       )}
 
-      {/* --- FORM UNDANGAN --- */}
+      {/* FORM UNDANGAN */}
       {showInviteForm && !inviteResult && (
         <form onSubmit={handleInvite} className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 space-y-4">
           <h3 className="text-lg font-semibold text-gray-900">Form Undangan Petugas</h3>
@@ -285,14 +344,14 @@ export function UserManagement() {
         </form>
       )}
 
-      {/* --- TABEL UNDANGAN PENDING --- */}
+      {/* TABEL UNDANGAN PENDING - DENGAN TOMBOL SALIN */}
       {invites.length > 0 && (
         <div className="bg-white rounded-xl shadow-sm border border-gray-200">
           <div className="px-6 py-4 border-b border-gray-200 bg-yellow-50">
             <h3 className="text-lg font-semibold text-yellow-800">Menunggu Pendaftaran ({invites.length})</h3>
           </div>
-          <div className="overflow-x-auto">
-            <table className="min-w-[800px] divide-y divide-gray-200">  
+          <div className="w-full overflow-x-auto pb-4">
+            <table className="min-w-[900px] divide-y divide-gray-200">  
               <thead className="bg-gray-50">
                 <tr>
                   <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nama Lengkap</th>
@@ -315,8 +374,20 @@ export function UserManagement() {
                     <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500 font-medium">
                       {getInviterName(inv.invited_by)}
                     </td>
-                    <td className="px-6 py-4 whitespace-nowrap text-sm">
-                      <button onClick={() => deleteInvite(inv.id)} className="text-red-600 hover:text-red-900 font-medium">Batalkan</button>
+                    <td className="px-6 py-4 whitespace-nowrap text-sm space-x-2">
+                      <button 
+                        onClick={() => handleResendInvite(inv)} 
+                        className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 px-3 py-1.5 rounded text-xs font-medium transition"
+                        title="Salin ulang pesan undangan"
+                      >
+                        📋 Salin Pesan
+                      </button>
+                      <button 
+                        onClick={() => deleteInvite(inv.id)} 
+                        className="text-red-600 hover:text-red-900 font-medium bg-red-50 hover:bg-red-100 px-3 py-1.5 rounded text-xs transition"
+                      >
+                        Batalkan
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -326,13 +397,13 @@ export function UserManagement() {
         </div>
       )}
 
-      {/* --- TABEL PETUGAS AKTIF (DITAMBAHKAN KOLOM AKSI) --- */}
+      {/* TABEL PETUGAS AKTIF - DENGAN RESET PW VIA SALIN PESAN */}
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
         <div className="px-6 py-4 border-b border-gray-200 flex justify-between items-center">
           <h3 className="text-lg font-semibold text-gray-900">Petugas Terdaftar di Paroki Ini</h3>
           <span className="text-xs text-gray-500 bg-gray-100 px-2 py-1 rounded-full">{users.length} User</span>
         </div>
-        <div className="overflow-x-auto">
+        <div className="w-full overflow-x-auto pb-4">
           <table className="min-w-[900px] divide-y divide-gray-200">
             <thead className="bg-gray-50">
               <tr>
@@ -423,7 +494,7 @@ export function UserManagement() {
                             onClick={() => handleResetPassword(u.email || '', u.full_name)}
                             disabled={processing || !u.email}
                             className="bg-amber-50 hover:bg-amber-100 text-amber-700 border border-amber-200 px-3 py-1.5 rounded text-xs font-medium transition disabled:opacity-50"
-                            title="Kirim link reset password ke email user"
+                            title="Reset password & salin instruksi"
                           >
                             🔑 Reset PW
                           </button>
