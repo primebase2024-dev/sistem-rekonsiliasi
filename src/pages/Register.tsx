@@ -7,12 +7,17 @@ export function Register() {
   const { user } = useAuth()
   const navigate = useNavigate()
   const [loading, setLoading] = useState(false)
-  const [formData, setFormData] = useState({ full_name: '', email: '', password: '' })
-  const [password, setPassword] = useState('')
-  const [confirmPassword, setConfirmPassword] = useState('')
+
+  // ✅ SATUKAN STATE: pakai satu object formData saja
+  const [formData, setFormData] = useState({
+    full_name: '',
+    email: '',
+    password: '',
+    confirmPassword: ''
+  })
+
   const [showPassword, setShowPassword] = useState(false)
   const [showConfirmPassword, setShowConfirmPassword] = useState(false)
-  // HAPUS: const [message, setMessage] = useState('') karena kita pakai alert
 
   useEffect(() => {
     if (user) {
@@ -20,46 +25,57 @@ export function Register() {
     }
   }, [user, navigate])
 
-  // Fungsi untuk mengecek apakah email punya undangan aktif
   async function checkInvitation(emailToCheck: string) {
     const { data, error } = await supabase
       .from('user_invites')
       .select('*')
       .eq('email', emailToCheck)
       .eq('status', 'PENDING')
-      .maybeSingle() // Aman, tidak akan error jika data tidak ditemukan
+      .maybeSingle()
 
     if (error) {
       console.error("Gagal mengecek undangan:", error)
       return null
     }
-    return data // Mengembalikan data undangan jika ada, atau null jika tidak ada
+    return data
   }
 
   async function handleRegister(e: FormEvent) {
     e.preventDefault()
+
+    // ✅ VALIDASI 1: Password minimal 6 karakter (default Supabase)
+    if (formData.password.length < 6) {
+      alert('❌ Password minimal 6 karakter. Silakan buat password yang lebih panjang.')
+      return
+    }
+
+    // ✅ VALIDASI 2: Password dan Konfirmasi harus sama
+    if (formData.password !== formData.confirmPassword) {
+      alert('❌ Password dan Konfirmasi Password tidak cocok. Silakan periksa kembali.')
+      return
+    }
+
     setLoading(true)
 
-    // LANGKAH 1: CEK UNDANGAN DULU SEBELUM REGISTER
+    // LANGKAH 1: CEK UNDANGAN
     const invite = await checkInvitation(formData.email)
     
     if (!invite) {
-      // BLOKIR PROSES DI SINI!
       alert('❌ Email ini tidak memiliki undangan aktif.\n\nSilakan hubungi Admin Paroki untuk mendapatkan undangan terlebih dahulu.')
       setLoading(false)
-      return // Hentikan eksekusi, jangan lanjut ke Supabase Auth
+      return
     }
 
-    // LANGKAH 2: JIKA UNDANGAN ADA, LANJUTKAN REGISTER
-    // PERBAIKAN: Hanya ambil 'error', buang 'data' agar tidak error TS6133
+    // LANGKAH 2: REGISTER
+    // ✅ PERBAIKAN: Gunakan formData.password (yang sekarang benar-benar terisi)
     const { error } = await supabase.auth.signUp({
       email: formData.email,
       password: formData.password,
       options: {
         data: {
           full_name: formData.full_name,
-          tenant_id: invite.tenant_id, // <--- AMBIL DARI DATA UNDANGAN
-          role: invite.role            // <--- AMBIL DARI DATA UNDANGAN
+          tenant_id: invite.tenant_id,
+          role: invite.role
         }
       }
     })
@@ -83,8 +99,6 @@ export function Register() {
           <p className="text-sm text-gray-500 mt-1">Gunakan email yang telah diundang oleh Admin</p>
         </div>
 
-        {/* HAPUS: Blok message karena kita sudah pakai alert() */}
-
         <form onSubmit={handleRegister} className="space-y-4">
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Nama Lengkap</label>
@@ -96,6 +110,7 @@ export function Register() {
               onChange={e => setFormData({...formData, full_name: e.target.value})}
             />
           </div>
+
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-1">Email</label>
             <input
@@ -106,36 +121,51 @@ export function Register() {
               onChange={e => setFormData({...formData, email: e.target.value})}
             />
           </div>
+
+          {/* ✅ PASSWORD - pakai formData.password */}
           <div>
             <label className="block text-sm font-medium text-gray-700">Password</label>
             <div className="relative mt-1">
               <input
                 type={showPassword ? "text" : "password"}
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
+                value={formData.password}
+                onChange={(e) => setFormData({...formData, password: e.target.value})}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 pr-10 focus:ring-2 focus:ring-indigo-500 outline-none"
+                placeholder="Minimal 6 karakter"
                 required
               />
-              <button type="button" onClick={() => setShowPassword(!showPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700">
+              <button 
+                type="button" 
+                onClick={() => setShowPassword(!showPassword)} 
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700"
+              >
                 {showPassword ? <EyeOffIcon /> : <EyeIcon />}
               </button>
             </div>
           </div>
+
+          {/* ✅ KONFIRMASI PASSWORD - pakai formData.confirmPassword */}
           <div>
             <label className="block text-sm font-medium text-gray-700">Konfirmasi Password</label>
             <div className="relative mt-1">
               <input
                 type={showConfirmPassword ? "text" : "password"}
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
+                value={formData.confirmPassword}
+                onChange={(e) => setFormData({...formData, confirmPassword: e.target.value})}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 pr-10 focus:ring-2 focus:ring-indigo-500 outline-none"
+                placeholder="Ulangi password di atas"
                 required
               />
-              <button type="button" onClick={() => setShowConfirmPassword(!showConfirmPassword)} className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700">
+              <button 
+                type="button" 
+                onClick={() => setShowConfirmPassword(!showConfirmPassword)} 
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-700"
+              >
                 {showConfirmPassword ? <EyeOffIcon /> : <EyeIcon />}
               </button>
             </div>
           </div>
+
           <button
             type="submit"
             disabled={loading}
