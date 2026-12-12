@@ -28,19 +28,46 @@ interface PesertaDetail {
   } | null
 }
 
-// --- HELPER NORMALISASI STATUS (anti beda kapitalisasi / beda istilah) ---
+// --- HELPER NORMALISASI STATUS ---
 const normStatus = (s: string | null | undefined) =>
   (s ?? '').toString().trim().toUpperCase()
 
 const SELESAI_VALUES = ['SELESAI', 'DONE', 'COMPLETED', 'SUDAH DILAYANI', 'LAYANI']
 
-// Sumber kebenaran ganda: status ATAU waktu_selesai sudah terisi
 const isSelesai = (d: PesertaDetail) =>
   SELESAI_VALUES.includes(normStatus(d.status)) || !!d.waktu_selesai
 
-// Yang sedang berjalan di ruang (sudah masuk tapi belum selesai)
 const isSedangDilayani = (d: PesertaDetail) =>
   !!d.waktu_masuk && !isSelesai(d)
+
+// --- HELPER BARU: Generate Prefix Antrian Otomatis ---
+function getAntrianPrefix(namaRuang: string | null | undefined): string {
+  if (!namaRuang) return '?'
+  
+  // Coba ambil angka dari "RUANG 1", "RUANG 2", dll → convert ke huruf
+  const numMatch = namaRuang.match(/RUANG\s+(\d+)/i)
+  if (numMatch) {
+    const num = parseInt(numMatch[1])
+    // 1→A, 2→B, 3→C, ... (bisa diperluas sampai Z kalau perlu)
+    return String.fromCharCode(64 + num) // 64+1=65='A'
+  }
+  
+  // Fallback: ambil huruf pertama setelah "-" atau kata terakhir
+  const parts = namaRuang.split(/[-\s]+/).filter(p => p.length > 0)
+  if (parts.length >= 2) {
+    const lastWord = parts[parts.length - 1]
+    const firstChar = lastWord.charAt(0).toUpperCase()
+    if (/[A-Z]/.test(firstChar)) return firstChar
+  }
+  
+  return '?'
+}
+
+function formatNomorAntrian(d: PesertaDetail): string {
+  const prefix = getAntrianPrefix(d.rekonsiliasi_ruang?.nama_ruang)
+  const nomor = d.nomor_antrian ?? 0
+  return `${prefix}-${nomor}`
+}
 
 export function Laporan() {
   const { profile } = useAuth()
@@ -166,7 +193,7 @@ export function Laporan() {
     })
   }
 
-  // --- FUNGSI HELPER CSV (AMAN DARI KOMA) ---
+  // --- HELPER CSV ---
   const formatCSVCell = (value: any) => {
     if (value === null || value === undefined) return '""'
     const str = String(value).replace(/"/g, '""')
@@ -188,45 +215,52 @@ export function Laporan() {
     return hours > 0 ? `${hours}j ${mins}m` : `${mins}m`
   }
 
-  // --- FUNGSI EXPORT CSV MAKSIMAL ---
+  // --- EXPORT CSV DENGAN PREFIX ANTRIAN ---
   function exportToCSV() {
     if (dataPeserta.length === 0) return alert('Tidak ada data untuk diexport')
 
     const headers = [
       'Nama Pekan', 'Kode Pekan', 'Hari', 'Tanggal Sesi', 'Nama Sesi',
-      'No. Antrian', 'Nama Ruang', 'No. Ruang', 'Nama Romo', 'Nama Petugas',
+      'No. Antrian', 'Prefix', 'Nama Ruang', 'No. Ruang', 'Nama Romo', 'Nama Petugas',
       'Status Terakhir', 'Keterangan', 'Deferred Ready',
       'Waktu Daftar', 'Waktu Waiting', 'Waktu Allocated', 'Waktu Called', 
       'Waktu Masuk', 'Waktu Deferred', 'Waktu Selesai', 'Durasi Pelayanan'
     ]
 
-    const rows = dataPeserta.map(d => [
-      formatCSVCell(d.rekonsiliasi_sesi?.rekonsiliasi_pekan?.nama_pekan || '-'),
-      formatCSVCell(d.rekonsiliasi_sesi?.rekonsiliasi_pekan?.kode_pekan || '-'),
-      formatCSVCell(d.rekonsiliasi_sesi?.hari || '-'),
-      formatCSVCell(d.rekonsiliasi_sesi?.tanggal ? new Date(d.rekonsiliasi_sesi.tanggal).toLocaleDateString('id-ID') : '-'),
-      formatCSVCell(d.rekonsiliasi_sesi?.sesi || '-'),
+    const rows = dataPeserta.map(d => {
+      const prefix = getAntrianPrefix(d.rekonsiliasi_ruang?.nama_ruang)
+      const formattedAntrian = formatNomorAntrian(d)
       
-      formatCSVCell(d.nomor_antrian),
-      formatCSVCell(d.rekonsiliasi_ruang?.nama_ruang || '-'),
-      formatCSVCell(d.rekonsiliasi_ruang?.nomor_ruang || '-'),
-      formatCSVCell(d.rekonsiliasi_ruang?.romo_nama || '-'),
-      formatCSVCell(d.rekonsiliasi_ruang?.petugas_nama || '-'),
-      
-      formatCSVCell(d.status),
-      formatCSVCell(d.keterangan || ''),
-      formatCSVCell(d.deferred_ready ? 'Ya' : 'Tidak'),
-      
-      formatCSVCell(formatTime(d.waktu_daftar)),
-      formatCSVCell(formatTime(d.waktu_waiting)),
-      formatCSVCell(formatTime(d.waktu_allocated)),
-      formatCSVCell(formatTime(d.waktu_called)),
-      formatCSVCell(formatTime(d.waktu_masuk)),
-      formatCSVCell(formatTime(d.waktu_deferred)),
-      formatCSVCell(formatTime(d.waktu_selesai)),
-      
-      formatCSVCell(calculateDuration(d.waktu_masuk, d.waktu_selesai))
-    ])
+      return [
+        formatCSVCell(d.rekonsiliasi_sesi?.rekonsiliasi_pekan?.nama_pekan || '-'),
+        formatCSVCell(d.rekonsiliasi_sesi?.rekonsiliasi_pekan?.kode_pekan || '-'),
+        formatCSVCell(d.rekonsiliasi_sesi?.hari || '-'),
+        formatCSVCell(d.rekonsiliasi_sesi?.tanggal ? new Date(d.rekonsiliasi_sesi.tanggal).toLocaleDateString('id-ID') : '-'),
+        formatCSVCell(d.rekonsiliasi_sesi?.sesi || '-'),
+        
+        formatCSVCell(formattedAntrian),   // ← Sekarang "A-1", "B-2", dst
+        formatCSVCell(prefix),              // ← Kolom prefix terpisah buat filter Excel
+        
+        formatCSVCell(d.rekonsiliasi_ruang?.nama_ruang || '-'),
+        formatCSVCell(d.rekonsiliasi_ruang?.nomor_ruang || '-'),
+        formatCSVCell(d.rekonsiliasi_ruang?.romo_nama || '-'),
+        formatCSVCell(d.rekonsiliasi_ruang?.petugas_nama || '-'),
+        
+        formatCSVCell(d.status),
+        formatCSVCell(d.keterangan || ''),
+        formatCSVCell(d.deferred_ready ? 'Ya' : 'Tidak'),
+        
+        formatCSVCell(formatTime(d.waktu_daftar)),
+        formatCSVCell(formatTime(d.waktu_waiting)),
+        formatCSVCell(formatTime(d.waktu_allocated)),
+        formatCSVCell(formatTime(d.waktu_called)),
+        formatCSVCell(formatTime(d.waktu_masuk)),
+        formatCSVCell(formatTime(d.waktu_deferred)),
+        formatCSVCell(formatTime(d.waktu_selesai)),
+        
+        formatCSVCell(calculateDuration(d.waktu_masuk, d.waktu_selesai))
+      ]
+    })
 
     const csvContent = "\uFEFF" + headers.join(",") + "\n" + rows.map(e => e.join(",")).join("\n")
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
@@ -290,7 +324,7 @@ export function Laporan() {
         <div className="text-center py-10 text-gray-500">Memuat dan menghitung laporan...</div>
       ) : (
         <>
-          {/* KARTU RINGKASAN UTAMA */}
+          {/* KARTU RINGKASAN */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="bg-gradient-to-br from-blue-500 to-blue-600 p-6 rounded-xl shadow-lg text-white">
               <p className="text-blue-100 text-sm font-medium">Total Peserta Mendaftar</p>
@@ -306,7 +340,7 @@ export function Laporan() {
             </div>
           </div>
 
-          {/* 1. REKAPITULASI PER SESI */}
+          {/* REKAP PER SESI */}
           <div className="w-full overflow-x-auto pb-4">
             <div className="bg-white rounded-xl shadow-sm border border-gray-200">
               <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
@@ -345,10 +379,8 @@ export function Laporan() {
             </div>
           </div>
           
-          {/* 2. GRID UNTUK TANGGAL & ROMO */}
+          {/* GRID TANGGAL & ROMO */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-            
-            {/* DILAYANI PER TANGGAL */}
             <div className="w-full overflow-x-auto pb-4">
               <div className="bg-white rounded-xl shadow-sm border border-gray-200">
                 <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
@@ -377,7 +409,6 @@ export function Laporan() {
               </div>
             </div>
 
-            {/* DILAYANI PER ROMO */}
             <div className="w-full overflow-x-auto pb-4">
               <div className="bg-white rounded-xl shadow-sm border border-gray-200">
                 <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
@@ -403,7 +434,6 @@ export function Laporan() {
                 </table>
               </div>
             </div>
-
           </div>
         </>
       )}
