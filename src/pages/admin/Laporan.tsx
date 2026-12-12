@@ -19,6 +19,8 @@ interface PesertaDetail {
   waktu_selesai: string
   deferred_ready: boolean
   keterangan: string
+  prefix: string          // ← BARU: dari DB (default 'A')
+  is_priority: boolean    // ← BARU: dari DB (default false)
   rekonsiliasi_sesi: { 
     sesi: string; hari: string; tanggal: string; 
     rekonsiliasi_pekan: { nama_pekan: string; kode_pekan: string } | null 
@@ -32,7 +34,7 @@ interface PesertaDetail {
 const normStatus = (s: string | null | undefined) =>
   (s ?? '').toString().trim().toUpperCase()
 
-const SELESAI_VALUES = ['SELESAI', 'DONE', 'COMPLETED', 'SUDAH DILAYANI', 'LAYANI']
+const SELESAI_VALUES = ['COMPLETED', 'SELESAI', 'DONE']
 
 const isSelesai = (d: PesertaDetail) =>
   SELESAI_VALUES.includes(normStatus(d.status)) || !!d.waktu_selesai
@@ -40,32 +42,11 @@ const isSelesai = (d: PesertaDetail) =>
 const isSedangDilayani = (d: PesertaDetail) =>
   !!d.waktu_masuk && !isSelesai(d)
 
-// --- HELPER BARU: Generate Prefix Antrian Otomatis ---
-function getAntrianPrefix(namaRuang: string | null | undefined): string {
-  if (!namaRuang) return '?'
-  
-  // Coba ambil angka dari "RUANG 1", "RUANG 2", dll → convert ke huruf
-  const numMatch = namaRuang.match(/RUANG\s+(\d+)/i)
-  if (numMatch) {
-    const num = parseInt(numMatch[1])
-    // 1→A, 2→B, 3→C, ... (bisa diperluas sampai Z kalau perlu)
-    return String.fromCharCode(64 + num) // 64+1=65='A'
-  }
-  
-  // Fallback: ambil huruf pertama setelah "-" atau kata terakhir
-  const parts = namaRuang.split(/[-\s]+/).filter(p => p.length > 0)
-  if (parts.length >= 2) {
-    const lastWord = parts[parts.length - 1]
-    const firstChar = lastWord.charAt(0).toUpperCase()
-    if (/[A-Z]/.test(firstChar)) return firstChar
-  }
-  
-  return '?'
-}
-
+// --- HELPER FORMAT NOMOR ANTRIAN DENGAN PREFIX ---
 function formatNomorAntrian(d: PesertaDetail): string {
-  const prefix = getAntrianPrefix(d.rekonsiliasi_ruang?.nama_ruang)
-  const nomor = d.nomor_antrian ?? 0
+  // Kalau priority, prefix otomatis 'P', kalau tidak pakai dari DB
+  const prefix = d.is_priority ? 'P' : (d.prefix || 'A')
+  const nomor = String(d.nomor_antrian ?? 0).padStart(3, '0')
   return `${prefix}-${nomor}`
 }
 
@@ -115,7 +96,7 @@ export function Laporan() {
     let query = supabase
       .from('rekonsiliasi_peserta')
       .select(`
-        id_peserta, nomor_antrian, status, waktu_daftar, waktu_waiting, waktu_allocated, waktu_called, waktu_masuk, waktu_deferred, waktu_selesai, deferred_ready, keterangan,
+        id_peserta, nomor_antrian, status, waktu_daftar, waktu_waiting, waktu_allocated, waktu_called, waktu_masuk, waktu_deferred, waktu_selesai, deferred_ready, keterangan, prefix, is_priority,
         rekonsiliasi_sesi (sesi, hari, tanggal, rekonsiliasi_pekan (nama_pekan, kode_pekan)),
         rekonsiliasi_ruang (nomor_ruang, nama_ruang, romo_nama, petugas_nama)
       `)
@@ -215,21 +196,21 @@ export function Laporan() {
     return hours > 0 ? `${hours}j ${mins}m` : `${mins}m`
   }
 
-  // --- EXPORT CSV DENGAN PREFIX ANTRIAN ---
+  // --- EXPORT CSV DENGAN FORMAT PREFIX+ANTRIAN ---
   function exportToCSV() {
     if (dataPeserta.length === 0) return alert('Tidak ada data untuk diexport')
 
     const headers = [
       'Nama Pekan', 'Kode Pekan', 'Hari', 'Tanggal Sesi', 'Nama Sesi',
-      'No. Antrian', 'Prefix', 'Nama Ruang', 'No. Ruang', 'Nama Romo', 'Nama Petugas',
+      'No. Antrian', 'Prefix', 'Priority', 'Nama Ruang', 'No. Ruang', 'Nama Romo', 'Nama Petugas',
       'Status Terakhir', 'Keterangan', 'Deferred Ready',
       'Waktu Daftar', 'Waktu Waiting', 'Waktu Allocated', 'Waktu Called', 
       'Waktu Masuk', 'Waktu Deferred', 'Waktu Selesai', 'Durasi Pelayanan'
     ]
 
     const rows = dataPeserta.map(d => {
-      const prefix = getAntrianPrefix(d.rekonsiliasi_ruang?.nama_ruang)
       const formattedAntrian = formatNomorAntrian(d)
+      const prefix = d.is_priority ? 'P' : (d.prefix || 'A')
       
       return [
         formatCSVCell(d.rekonsiliasi_sesi?.rekonsiliasi_pekan?.nama_pekan || '-'),
@@ -238,8 +219,9 @@ export function Laporan() {
         formatCSVCell(d.rekonsiliasi_sesi?.tanggal ? new Date(d.rekonsiliasi_sesi.tanggal).toLocaleDateString('id-ID') : '-'),
         formatCSVCell(d.rekonsiliasi_sesi?.sesi || '-'),
         
-        formatCSVCell(formattedAntrian),   // ← Sekarang "A-1", "B-2", dst
-        formatCSVCell(prefix),              // ← Kolom prefix terpisah buat filter Excel
+        formatCSVCell(formattedAntrian),   // ← Format: A-001, P-004
+        formatCSVCell(prefix),              // ← Kolom prefix terpisah
+        formatCSVCell(d.is_priority ? 'Ya' : 'Tidak'),  // ← Kolom priority
         
         formatCSVCell(d.rekonsiliasi_ruang?.nama_ruang || '-'),
         formatCSVCell(d.rekonsiliasi_ruang?.nomor_ruang || '-'),
