@@ -28,6 +28,20 @@ interface PesertaDetail {
   } | null
 }
 
+// --- HELPER NORMALISASI STATUS (anti beda kapitalisasi / beda istilah) ---
+const normStatus = (s: string | null | undefined) =>
+  (s ?? '').toString().trim().toUpperCase()
+
+const SELESAI_VALUES = ['SELESAI', 'DONE', 'COMPLETED', 'SUDAH DILAYANI', 'LAYANI']
+
+// Sumber kebenaran ganda: status ATAU waktu_selesai sudah terisi
+const isSelesai = (d: PesertaDetail) =>
+  SELESAI_VALUES.includes(normStatus(d.status)) || !!d.waktu_selesai
+
+// Yang sedang berjalan di ruang (sudah masuk tapi belum selesai)
+const isSedangDilayani = (d: PesertaDetail) =>
+  !!d.waktu_masuk && !isSelesai(d)
+
 export function Laporan() {
   const { profile } = useAuth()
   const [pekanList, setPekanList] = useState<Pekan[]>([])
@@ -41,6 +55,7 @@ export function Laporan() {
   const [rekap, setRekap] = useState({
     totalDaftar: 0,
     totalDilayani: 0,
+    totalSedangDilayani: 0,
     perSesi: [] as { name: string; daftar: number; dilayani: number }[],
     perTanggal: [] as { name: string; count: number }[],
     perRomo: [] as { name: string; count: number }[]
@@ -52,8 +67,18 @@ export function Laporan() {
   }, [selectedPekanId, selectedSesiId])
 
   async function fetchPekanAndSesi() {
-    const { data: pekanData } = await supabase.from('rekonsiliasi_pekan').select('id_pekan, nama_pekan, kode_pekan').eq('tenant_id', profile?.tenant_id).order('created_at', { ascending: false })
-    const { data: sesiData } = await supabase.from('rekonsiliasi_sesi').select('id_sesi, sesi, hari, tanggal, id_pekan').eq('tenant_id', profile?.tenant_id).order('tanggal', { ascending: false })
+    const { data: pekanData } = await supabase
+      .from('rekonsiliasi_pekan')
+      .select('id_pekan, nama_pekan, kode_pekan')
+      .eq('tenant_id', profile?.tenant_id)
+      .order('created_at', { ascending: false })
+
+    const { data: sesiData } = await supabase
+      .from('rekonsiliasi_sesi')
+      .select('id_sesi, sesi, hari, tanggal, id_pekan')
+      .eq('tenant_id', profile?.tenant_id)
+      .order('tanggal', { ascending: false })
+
     if (pekanData) setPekanList(pekanData)
     if (sesiData) setSesiList(sesiData)
   }
@@ -72,18 +97,25 @@ export function Laporan() {
     if (selectedSesiId) {
       query = query.eq('id_sesi', selectedSesiId)
     } else if (selectedPekanId) {
-      const sesiDiPekan = sesiList.filter(s => s.id_pekan === selectedPekanId).map(s => s.id_sesi)
+      const sesiDiPekan = sesiList
+        .filter(s => s.id_pekan === selectedPekanId)
+        .map(s => s.id_sesi)
       if (sesiDiPekan.length > 0) query = query.in('id_sesi', sesiDiPekan)
-      else { setDataPeserta([]); setRekap({ totalDaftar: 0, totalDilayani: 0, perSesi: [], perTanggal: [], perRomo: [] }); setLoading(false); return }
+      else {
+        setDataPeserta([])
+        setRekap({
+          totalDaftar: 0, totalDilayani: 0, totalSedangDilayani: 0,
+          perSesi: [], perTanggal: [], perRomo: []
+        })
+        setLoading(false)
+        return
+      }
     }
 
     const { data, error } = await query.order('waktu_daftar', { ascending: true })
 
     if (data && !error) {
-      // 1. Convert ke unknown dulu, baru ke PesertaDetail[]
       const typedData = data as unknown as PesertaDetail[]
-      
-      // 2. Gunakan variabel typedData, BUKAN data as PesertaDetail[]
       setDataPeserta(typedData)
       calculateRekap(typedData)
     }
@@ -92,36 +124,42 @@ export function Laporan() {
 
   function calculateRekap(data: PesertaDetail[]) {
     const totalDaftar = data.length
-    const totalDilayani = data.filter(d => d.status === 'SELESAI').length
+    const totalDilayani = data.filter(isSelesai).length
+    const totalSedangDilayani = data.filter(isSedangDilayani).length
 
     const sesiMap: any = {}
     data.forEach(d => {
       const sesiName = d.rekonsiliasi_sesi?.sesi || 'Unknown'
       if (!sesiMap[sesiName]) sesiMap[sesiName] = { daftar: 0, dilayani: 0 }
       sesiMap[sesiName].daftar++
-      if (d.status === 'SELESAI') sesiMap[sesiName].dilayani++
+      if (isSelesai(d)) sesiMap[sesiName].dilayani++
     })
 
     const tanggalMap: any = {}
     data.forEach(d => {
-      if (d.status === 'SELESAI' && d.waktu_selesai) {
-        const tgl = new Date(d.waktu_selesai).toLocaleDateString('id-ID', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
-        if (!tanggalMap[tgl]) tanggalMap[tgl] = 0
-        tanggalMap[tgl]++
+      if (isSelesai(d) && d.waktu_selesai) {
+        const tgl = new Date(d.waktu_selesai).toLocaleDateString('id-ID', {
+          weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
+        })
+        tanggalMap[tgl] = (tanggalMap[tgl] || 0) + 1
       }
     })
 
     const romoMap: any = {}
     data.forEach(d => {
-      if (d.status === 'SELESAI') {
-        const romoName = d.rekonsiliasi_ruang?.romo_nama || d.rekonsiliasi_ruang?.nama_ruang || 'Tidak Diketahui'
-        if (!romoMap[romoName]) romoMap[romoName] = 0
-        romoMap[romoName]++
+      if (isSelesai(d)) {
+        const romoName =
+          d.rekonsiliasi_ruang?.romo_nama ||
+          d.rekonsiliasi_ruang?.nama_ruang ||
+          'Tidak Diketahui'
+        romoMap[romoName] = (romoMap[romoName] || 0) + 1
       }
     })
 
     setRekap({
-      totalDaftar, totalDilayani,
+      totalDaftar,
+      totalDilayani,
+      totalSedangDilayani,
       perSesi: Object.entries(sesiMap).map(([key, val]) => ({ name: key, ...(val as any) })),
       perTanggal: Object.entries(tanggalMap).map(([key, val]) => ({ name: key, count: val as number })),
       perRomo: Object.entries(romoMap).map(([key, val]) => ({ name: key, count: val as number }))
@@ -131,8 +169,8 @@ export function Laporan() {
   // --- FUNGSI HELPER CSV (AMAN DARI KOMA) ---
   const formatCSVCell = (value: any) => {
     if (value === null || value === undefined) return '""'
-    const str = String(value).replace(/"/g, '""') // Escape double quotes
-    return `"${str}"` // Wrap in double quotes
+    const str = String(value).replace(/"/g, '""')
+    return `"${str}"`
   }
 
   const formatTime = (timeStr: string | null) => {
@@ -154,7 +192,6 @@ export function Laporan() {
   function exportToCSV() {
     if (dataPeserta.length === 0) return alert('Tidak ada data untuk diexport')
 
-    // 1. Headers (20 Kolom Lengkap)
     const headers = [
       'Nama Pekan', 'Kode Pekan', 'Hari', 'Tanggal Sesi', 'Nama Sesi',
       'No. Antrian', 'Nama Ruang', 'No. Ruang', 'Nama Romo', 'Nama Petugas',
@@ -163,7 +200,6 @@ export function Laporan() {
       'Waktu Masuk', 'Waktu Deferred', 'Waktu Selesai', 'Durasi Pelayanan'
     ]
 
-    // 2. Rows Data
     const rows = dataPeserta.map(d => [
       formatCSVCell(d.rekonsiliasi_sesi?.rekonsiliasi_pekan?.nama_pekan || '-'),
       formatCSVCell(d.rekonsiliasi_sesi?.rekonsiliasi_pekan?.kode_pekan || '-'),
@@ -189,11 +225,9 @@ export function Laporan() {
       formatCSVCell(formatTime(d.waktu_deferred)),
       formatCSVCell(formatTime(d.waktu_selesai)),
       
-      // Kolom Bonus: Kalkulasi Durasi
       formatCSVCell(calculateDuration(d.waktu_masuk, d.waktu_selesai))
     ])
 
-    // 3. Generate File
     const csvContent = "\uFEFF" + headers.join(",") + "\n" + rows.map(e => e.join(",")).join("\n")
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
@@ -210,7 +244,10 @@ export function Laporan() {
     <div className="space-y-6">
       <div className="flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">Dashboard Laporan & Analisis</h2>
-        <button onClick={exportToCSV} className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium transition flex items-center gap-2">
+        <button
+          onClick={exportToCSV}
+          className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium transition flex items-center gap-2"
+        >
           📥 Export Detail Lengkap (CSV)
         </button>
       </div>
@@ -219,16 +256,32 @@ export function Laporan() {
       <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-200 grid grid-cols-1 md:grid-cols-2 gap-4">
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">Filter per Pekan:</label>
-          <select className="w-full border border-gray-300 rounded-lg px-3 py-2" value={selectedPekanId} onChange={(e) => { setSelectedPekanId(e.target.value); setSelectedSesiId('') }}>
+          <select
+            className="w-full border border-gray-300 rounded-lg px-3 py-2"
+            value={selectedPekanId}
+            onChange={(e) => { setSelectedPekanId(e.target.value); setSelectedSesiId('') }}
+          >
             <option value="">-- Semua Pekan --</option>
-            {pekanList.map(p => <option key={p.id_pekan} value={p.id_pekan}>{p.nama_pekan} ({p.kode_pekan})</option>)}
+            {pekanList.map(p => (
+              <option key={p.id_pekan} value={p.id_pekan}>
+                {p.nama_pekan} ({p.kode_pekan})
+              </option>
+            ))}
           </select>
         </div>
         <div>
           <label className="block text-sm font-medium text-gray-700 mb-1">Filter per Sesi Spesifik:</label>
-          <select className="w-full border border-gray-300 rounded-lg px-3 py-2" value={selectedSesiId} onChange={(e) => setSelectedSesiId(e.target.value)}>
+          <select
+            className="w-full border border-gray-300 rounded-lg px-3 py-2"
+            value={selectedSesiId}
+            onChange={(e) => setSelectedSesiId(e.target.value)}
+          >
             <option value="">-- Semua Sesi --</option>
-            {sesiList.map(s => <option key={s.id_sesi} value={s.id_sesi}>{s.hari}, {new Date(s.tanggal).toLocaleDateString('id-ID')} - {s.sesi}</option>)}
+            {sesiList.map(s => (
+              <option key={s.id_sesi} value={s.id_sesi}>
+                {s.hari}, {new Date(s.tanggal).toLocaleDateString('id-ID')} - {s.sesi}
+              </option>
+            ))}
           </select>
         </div>
       </div>
@@ -238,7 +291,7 @@ export function Laporan() {
       ) : (
         <>
           {/* KARTU RINGKASAN UTAMA */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="bg-gradient-to-br from-blue-500 to-blue-600 p-6 rounded-xl shadow-lg text-white">
               <p className="text-blue-100 text-sm font-medium">Total Peserta Mendaftar</p>
               <p className="text-4xl font-bold mt-2">{rekap.totalDaftar}</p>
@@ -246,6 +299,10 @@ export function Laporan() {
             <div className="bg-gradient-to-br from-green-500 to-green-600 p-6 rounded-xl shadow-lg text-white">
               <p className="text-green-100 text-sm font-medium">Total Peserta Dilayani (Selesai)</p>
               <p className="text-4xl font-bold mt-2">{rekap.totalDilayani}</p>
+            </div>
+            <div className="bg-gradient-to-br from-amber-500 to-amber-600 p-6 rounded-xl shadow-lg text-white">
+              <p className="text-amber-100 text-sm font-medium">Sedang Dilayani</p>
+              <p className="text-4xl font-bold mt-2">{rekap.totalSedangDilayani}</p>
             </div>
           </div>
 
@@ -266,14 +323,20 @@ export function Laporan() {
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
                   {rekap.perSesi.length === 0 ? (
-                    <tr><td colSpan={4} className="px-6 py-4 text-center text-gray-500">Tidak ada data untuk filter ini</td></tr>
+                    <tr>
+                      <td colSpan={4} className="px-6 py-4 text-center text-gray-500">
+                        Tidak ada data untuk filter ini
+                      </td>
+                    </tr>
                   ) : (
                     rekap.perSesi.map((item, idx) => (
                       <tr key={idx}>
                         <td className="px-6 py-4 text-sm font-medium text-gray-900">{item.name}</td>
                         <td className="px-6 py-4 text-sm text-gray-500">{item.daftar}</td>
                         <td className="px-6 py-4 text-sm text-green-600 font-bold">{item.dilayani}</td>
-                        <td className="px-6 py-4 text-sm text-gray-500">{item.daftar > 0 ? Math.round((item.dilayani / item.daftar) * 100) : 0}%</td>
+                        <td className="px-6 py-4 text-sm text-gray-500">
+                          {item.daftar > 0 ? Math.round((item.dilayani / item.daftar) * 100) : 0}%
+                        </td>
                       </tr>
                     ))
                   )}
@@ -287,20 +350,25 @@ export function Laporan() {
             
             {/* DILAYANI PER TANGGAL */}
             <div className="w-full overflow-x-auto pb-4">
-              <div className="bg-white rounded-xl shadow-sm border border-gray-200"> {/* <-- HAPUS overflow-hidden DI SINI */}
+              <div className="bg-white rounded-xl shadow-sm border border-gray-200">
                 <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
                   <h3 className="text-lg font-semibold text-gray-900">📅 Dilayani per Tanggal</h3>
                 </div>
                 <table className="min-w-[400px] divide-y divide-gray-200">
                   <tbody className="bg-white divide-y divide-gray-200">
                     {rekap.perTanggal.length === 0 ? (
-                      <tr><td className="px-6 py-4 text-center text-gray-500">Belum ada jemaat yang selesai dilayani</td></tr>
+                      <tr>
+                        <td className="px-6 py-4 text-center text-gray-500">
+                          Belum ada jemaat yang selesai dilayani
+                        </td>
+                      </tr>
                     ) : (
                       rekap.perTanggal.map((item, idx) => (
                         <tr key={idx}>
-                          {/* Tambahkan whitespace-nowrap agar teks tidak turun ke bawah */}
                           <td className="px-6 py-3 text-sm text-gray-700 whitespace-nowrap">{item.name}</td>
-                          <td className="px-6 py-3 text-sm font-bold text-green-600 text-right whitespace-nowrap">{item.count} Jemaat</td>
+                          <td className="px-6 py-3 text-sm font-bold text-green-600 text-right whitespace-nowrap">
+                            {item.count} Jemaat
+                          </td>
                         </tr>
                       ))
                     )}
@@ -311,19 +379,23 @@ export function Laporan() {
 
             {/* DILAYANI PER ROMO */}
             <div className="w-full overflow-x-auto pb-4">
-              <div className="bg-white rounded-xl shadow-sm border border-gray-200"> {/* <-- HAPUS overflow-hidden DI SINI */}
+              <div className="bg-white rounded-xl shadow-sm border border-gray-200">
                 <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
                   <h3 className="text-lg font-semibold text-gray-900">✝️ Dilayani per Romo</h3>
                 </div>
                 <table className="min-w-[400px] divide-y divide-gray-200">
                   <tbody className="bg-white divide-y divide-gray-200">
                     {rekap.perRomo.length === 0 ? (
-                      <tr><td className="px-6 py-4 text-center text-gray-500">Belum ada data Romo</td></tr>
+                      <tr>
+                        <td className="px-6 py-4 text-center text-gray-500">Belum ada data Romo</td>
+                      </tr>
                     ) : (
                       rekap.perRomo.map((item, idx) => (
                         <tr key={idx}>
                           <td className="px-6 py-3 text-sm text-gray-700 whitespace-nowrap">{item.name}</td>
-                          <td className="px-6 py-3 text-sm font-bold text-blue-600 text-right whitespace-nowrap">{item.count} Jemaat</td>
+                          <td className="px-6 py-3 text-sm font-bold text-blue-600 text-right whitespace-nowrap">
+                            {item.count} Jemaat
+                          </td>
                         </tr>
                       ))
                     )}
@@ -332,7 +404,7 @@ export function Laporan() {
               </div>
             </div>
 
-          </div> {/* Tutup Grid */}
+          </div>
         </>
       )}
     </div>
