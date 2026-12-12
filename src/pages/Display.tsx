@@ -132,7 +132,8 @@ export function Display() {
 
     if (ruangData && ruangData.length > 0) {
       const ruangIds = ruangData.map((r: any) => r.id_ruang)
-      
+
+      // Peserta yang sedang di ruang (ALLOCATED/CALLED/SERVING)
       const { data: pesertaData } = await supabase
         .from('rekonsiliasi_peserta')
         .select('id_peserta, nomor_antrian, prefix, is_priority, status, id_ruang')
@@ -141,12 +142,14 @@ export function Display() {
         .order('is_priority', { ascending: false })
         .order('nomor_antrian', { ascending: true })
 
+      // ✅ PESERTA TUNDA: ambil per SESI, bukan per ruang.
+      // ✅ JANGAN filter deferred_ready — semua yang status DEFERRED wajib tampil.
       const { data: deferData } = await supabase
         .from('rekonsiliasi_peserta')
         .select('id_peserta, nomor_antrian, prefix, is_priority, status, id_ruang')
-        .in('id_ruang', ruangIds)
+        .eq('id_sesi', sesi.id_sesi)          // ← GANTI: id_sesi, bukan id_ruang
         .eq('status', 'DEFERRED')
-        .eq('deferred_ready', true)
+        // .eq('deferred_ready', true)        // ← HAPUS baris ini
         .order('is_priority', { ascending: false })
         .order('nomor_antrian', { ascending: true })
 
@@ -158,8 +161,18 @@ export function Display() {
       setRuangList(mappedRuang)
       setDeferredList(deferData || [])
     } else {
+      // ⚠️ PENTING: kalau tidak ada ruang aktif, kolom Tunda tetap harus terisi.
+      // Jadi fetch deferData juga di sini (pakai id_sesi, tidak butuh ruangIds).
+      const { data: deferData } = await supabase
+        .from('rekonsiliasi_peserta')
+        .select('id_peserta, nomor_antrian, prefix, is_priority, status, id_ruang')
+        .eq('id_sesi', sesi.id_sesi)
+        .eq('status', 'DEFERRED')
+        .order('is_priority', { ascending: false })
+        .order('nomor_antrian', { ascending: true })
+
       setRuangList([])
-      setDeferredList([])
+      setDeferredList(deferData || [])
     }
   } else {
     setInfoSesi({ nama_paroki: 'Belum Ada Sesi', sesi: '', hari: '', tanggal: '', jam_mulai: '', jam_selesai: '' })
