@@ -430,10 +430,28 @@ export function RuangDashboard() {
                 ) : (
                   <div className="bg-gray-50 border-2 border-dashed border-gray-200 rounded-xl p-8 text-center text-gray-400 mb-4">Belum ada peserta dialokasikan.</div>
                 )}
+
+                {/* ✅ BARU: Indikator Pool Antrian sebelum tombol batch */}
+                <div className="flex items-center justify-between bg-slate-50 border border-slate-200 rounded-lg px-4 py-3 mb-2">
+                  <div className="flex items-center gap-3">
+                    <span className="text-2xl">📦</span>
+                    <div>
+                      <p className="text-sm font-semibold text-gray-700">Pool Antrian Global (WAITING)</p>
+                      <p className="text-xs text-gray-500">Peserta yang belum masuk ruang manapun</p>
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    <p className={`text-3xl font-extrabold ${counters.waiting > 0 ? 'text-indigo-600' : 'text-gray-300'}`}>
+                      {counters.waiting}
+                    </p>
+                    <p className="text-xs text-gray-500">orang</p>
+                  </div>
+                </div>
+
                 <button 
                   onClick={handleNextAllocated} 
                   disabled={allocating || (selectedRuang.status !== 'READY' && selectedRuang.status !== 'SERVING') || (counters.waiting === 0 && counters.deferred === 0)} 
-                  className="w-full mt-4 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-200 disabled:text-gray-400 text-white font-bold text-lg py-4 rounded-xl shadow-md transition-all active:scale-[0.98] flex items-center justify-center gap-2"
+                  className="w-full mt-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-200 disabled:text-gray-400 text-white font-bold text-lg py-4 rounded-xl shadow-md transition-all active:scale-[0.98] flex items-center justify-center gap-2"
                 >
                   {allocating ? (
                     <><span className="animate-spin h-5 w-5 border-2 border-white border-t-transparent rounded-full"></span> MENGALOKASIKAN...</>
