@@ -2,6 +2,7 @@ import { useState, useEffect, type FormEvent } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
+import { WaitingPoolPanel } from './WaitingPoolPanel'  // ← IMPORT BARU
 
 interface Pekan {
   id_pekan: string
@@ -38,6 +39,10 @@ export function SesiList() {
   const [transferTargetId, setTransferTargetId] = useState('')
   const [transferLoading, setTransferLoading] = useState(false)
   
+  // State untuk Expandable Row Sisa Antrian
+  const [expandedSesiId, setExpandedSesiId] = useState<string | null>(null)
+  const [sisaAntrianCount, setSisaAntrianCount] = useState<Record<string, number>>({})
+  
   const [formData, setFormData] = useState({
     id_pekan: '',
     hari: '',
@@ -64,6 +69,24 @@ export function SesiList() {
     if (data) setPekanList(data)
   }
 
+  // --- FUNGSI BARU: Hitung sisa antrian per sesi ---
+  async function fetchSisaAntrianCount(sesiIds: string[]) {
+    if (sesiIds.length === 0) return
+    
+    const counts: Record<string, number> = {}
+    
+    for (const id of sesiIds) {
+      const { count } = await supabase
+        .from('rekonsiliasi_peserta')
+        .select('*', { count: 'exact', head: true })
+        .eq('id_sesi', id)
+        .eq('status', 'WAITING')
+      counts[id] = count || 0
+    }
+    
+    setSisaAntrianCount(counts)
+  }
+
   async function fetchSesi(id_pekan: string) {
     setLoading(true)
     const { data, error } = await supabase
@@ -73,7 +96,13 @@ export function SesiList() {
       .order('tanggal', { ascending: true })
 
     if (error) console.error('Error fetching sesi:', error)
-    else setSesiList(data || [])
+    else {
+      setSesiList(data || [])
+      // Hitung sisa antrian untuk semua sesi
+      if (data && data.length > 0) {
+        fetchSisaAntrianCount(data.map(s => s.id_sesi))
+      }
+    }
     setLoading(false)
   }
 
@@ -94,6 +123,7 @@ export function SesiList() {
       fetchSesi(selectedPekanId)
     }
   }
+
   // --- LOGIKA KONTROL STATUS SESI ---
   async function handleStatusChange(sesiId: string, newStatus: 'OPEN' | 'CLOSED') {
     const actionText = newStatus === 'OPEN' ? 'membuka' : 'menutup'
@@ -109,7 +139,7 @@ export function SesiList() {
 
       if (data.success) {
         alert(`Sesi berhasil ${newStatus === 'OPEN' ? 'dibuka' : 'ditutup'}!`)
-        fetchSesi(selectedPekanId) // Refresh list
+        fetchSesi(selectedPekanId)
       } else {
         alert('Gagal mengubah status: ' + data.message)
       }
@@ -117,7 +147,7 @@ export function SesiList() {
       alert('Error: ' + (err.message || err))
     }
   }
-  // -----------------------------------
+
   // --- LOGIKA TRANSFER ---
   function openTransferModal(sesiId: string) {
     setTransferSourceId(sesiId)
@@ -147,7 +177,7 @@ export function SesiList() {
       if (data.success) {
         alert(`Berhasil memindahkan ${data.count} peserta ke sesi tujuan!`)
         setShowTransferModal(false)
-        fetchSesi(selectedPekanId) // Refresh list
+        fetchSesi(selectedPekanId)
       } else {
         alert(data.message)
       }
@@ -157,7 +187,6 @@ export function SesiList() {
       setTransferLoading(false)
     }
   }
-  // -------------------------
 
   return (
     <div className="space-y-6">
@@ -224,84 +253,130 @@ export function SesiList() {
           </div>
         </form>
       )}
-	<div className="w-full overflow-x-auto pb-4">
-      {/* Tabel Daftar Sesi */}
-	  <div className="bg-white rounded-xl shadow-sm border border-gray-200">
-        <table className="min-w-[600px] divide-y divide-gray-200">
-          <thead className="bg-gray-50">
-            <tr>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Hari / Tanggal</th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Sesi</th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Waktu</th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Kapasitas</th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
-              <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Aksi</th>
-            </tr>
-          </thead>
-          <tbody className="bg-white divide-y divide-gray-200">
-            {loading ? (
-              <tr><td colSpan={6} className="px-6 py-8 text-center text-gray-500">Memuat data...</td></tr>
-            ) : sesiList.length === 0 ? (
-              <tr><td colSpan={6} className="px-6 py-8 text-center text-gray-500">Belum ada sesi untuk pekan ini.</td></tr>
-            ) : (
-              sesiList.map((sesi) => (
-                <tr key={sesi.id_sesi} className="hover:bg-gray-50">
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <div className="text-sm font-medium text-gray-900">{sesi.hari}</div>
-                    <div className="text-sm text-gray-500">{new Date(sesi.tanggal).toLocaleDateString('id-ID')}</div>
-                  </td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{sesi.sesi}</td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{sesi.jam_mulai} - {sesi.jam_selesai}</td>
-                  <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900 font-semibold">{sesi.kapasitas_tunggu} orang</td>
-                  <td className="px-6 py-4 whitespace-nowrap">
-                    <span className={`px-2 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${
-                      sesi.status === 'OPEN' ? 'bg-green-100 text-green-800' :
-                      sesi.status === 'CLOSED' ? 'bg-gray-100 text-gray-800' : 'bg-yellow-100 text-yellow-800'
-                    }`}>{sesi.status}</span>
-                  </td>
-					<td className="px-6 py-4 whitespace-nowrap text-sm font-medium space-x-2">
-					  <button 
-						onClick={() => navigate(`/admin/ruang?sesi=${sesi.id_sesi}`)}
-						className="text-indigo-600 hover:text-indigo-900 font-semibold"
-					  >
-						Kelola Ruang →
-					  </button>
-					  
-					  {sesi.status === 'DRAFT' && (
-						<button 
-						  onClick={() => handleStatusChange(sesi.id_sesi, 'OPEN')}
-						  className="text-green-600 hover:text-green-900 font-semibold bg-green-50 px-2 py-1 rounded"
-						  title="Aktifkan sesi ini"
-						>
-						  Buka Sesi
-						</button>
-					  )}
-					  
-					  {sesi.status === 'OPEN' && (
-						<button 
-						  onClick={() => handleStatusChange(sesi.id_sesi, 'CLOSED')}
-						  className="text-red-600 hover:text-red-900 font-semibold bg-red-50 px-2 py-1 rounded"
-						  title="Tutup sesi ini"
-						>
-						  Tutup Sesi
-						</button>
-					  )}
-					  
-					  <button 
-						onClick={() => openTransferModal(sesi.id_sesi)}
-						className="text-orange-600 hover:text-orange-900 font-semibold bg-orange-50 px-2 py-1 rounded"
-						title="Pindahkan sisa antrian ke sesi lain"
-					  >
-						Transfer Sisa
-					  </button>
-					</td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
+
+      <div className="w-full overflow-x-auto pb-4">
+        {/* Tabel Daftar Sesi */}
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200">
+          <table className="min-w-[600px] divide-y divide-gray-200">
+            <thead className="bg-gray-50">
+              <tr>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Hari / Tanggal</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Sesi</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Waktu</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Kapasitas</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status & Sisa</th>
+                <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Aksi</th>
+              </tr>
+            </thead>
+            <tbody className="bg-white divide-y divide-gray-200">
+              {loading ? (
+                <tr><td colSpan={6} className="px-6 py-8 text-center text-gray-500">Memuat data...</td></tr>
+              ) : sesiList.length === 0 ? (
+                <tr><td colSpan={6} className="px-6 py-8 text-center text-gray-500">Belum ada sesi untuk pekan ini.</td></tr>
+              ) : (
+                sesiList.map((sesi) => {
+                  const isExpanded = expandedSesiId === sesi.id_sesi
+                  const sisaCount = sisaAntrianCount[sesi.id_sesi] || 0
+                  
+                  return (
+                    <>
+                      <tr key={sesi.id_sesi} className="hover:bg-gray-50">
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <div className="text-sm font-medium text-gray-900">{sesi.hari}</div>
+                          <div className="text-sm text-gray-500">{new Date(sesi.tanggal).toLocaleDateString('id-ID')}</div>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{sesi.sesi}</td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{sesi.jam_mulai} - {sesi.jam_selesai}</td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900 font-semibold">{sesi.kapasitas_tunggu} orang</td>
+                        <td className="px-6 py-4 whitespace-nowrap">
+                          <div className="flex items-center gap-2">
+                            <span className={`px-2 py-1 inline-flex text-xs leading-5 font-semibold rounded-full ${
+                              sesi.status === 'OPEN' ? 'bg-green-100 text-green-800' :
+                              sesi.status === 'CLOSED' ? 'bg-gray-100 text-gray-800' : 'bg-yellow-100 text-yellow-800'
+                            }`}>{sesi.status}</span>
+                            
+                            {/* BADGE SISA ANTRIAN — KLIK UNTUK EXPAND */}
+                            {sesi.status === 'OPEN' && sisaCount > 0 && (
+                              <button
+                                onClick={() => setExpandedSesiId(isExpanded ? null : sesi.id_sesi)}
+                                className={`px-2 py-1 text-xs font-bold rounded-full transition-all ${
+                                  isExpanded 
+                                    ? 'bg-indigo-600 text-white' 
+                                    : 'bg-blue-100 text-blue-800 hover:bg-blue-200'
+                                }`}
+                                title="Klik untuk lihat detail nomor antrian"
+                              >
+                                {sisaCount} sisa
+                              </button>
+                            )}
+                          </div>
+                        </td>
+                        <td className="px-6 py-4 whitespace-nowrap text-sm font-medium space-x-2">
+                          <button 
+                            onClick={() => navigate(`/admin/ruang?sesi=${sesi.id_sesi}`)}
+                            className="text-indigo-600 hover:text-indigo-900 font-semibold"
+                          >
+                            Kelola Ruang →
+                          </button>
+                          
+                          {sesi.status === 'DRAFT' && (
+                            <button 
+                              onClick={() => handleStatusChange(sesi.id_sesi, 'OPEN')}
+                              className="text-green-600 hover:text-green-900 font-semibold bg-green-50 px-2 py-1 rounded"
+                              title="Aktifkan sesi ini"
+                            >
+                              Buka Sesi
+                            </button>
+                          )}
+                          
+                          {sesi.status === 'OPEN' && (
+                            <button 
+                              onClick={() => handleStatusChange(sesi.id_sesi, 'CLOSED')}
+                              className="text-red-600 hover:text-red-900 font-semibold bg-red-50 px-2 py-1 rounded"
+                              title="Tutup sesi ini"
+                            >
+                              Tutup Sesi
+                            </button>
+                          )}
+                          
+                          <button 
+                            onClick={() => openTransferModal(sesi.id_sesi)}
+                            className="text-orange-600 hover:text-orange-900 font-semibold bg-orange-50 px-2 py-1 rounded"
+                            title="Pindahkan sisa antrian ke sesi lain"
+                          >
+                            Transfer Sisa
+                          </button>
+                        </td>
+                      </tr>
+                      
+                      {/* EXPANDED ROW — TAMPILKAN POOL ANTRIAN */}
+                      {isExpanded && sesi.status === 'OPEN' && (
+                        <tr key={`${sesi.id_sesi}-expanded`}>
+                          <td colSpan={6} className="px-6 py-4 bg-indigo-50 border-t-2 border-indigo-200">
+                            <div className="mb-2 flex items-center gap-2">
+                              <h4 className="text-sm font-bold text-indigo-900">
+                                📦 Sisa Antrian Sesi: {sesi.sesi} ({sesi.hari}, {new Date(sesi.tanggal).toLocaleDateString('id-ID')})
+                              </h4>
+                              <button
+                                onClick={() => setExpandedSesiId(null)}
+                                className="text-xs text-indigo-600 hover:text-indigo-900 font-medium"
+                              >
+                                ✕ Tutup
+                              </button>
+                            </div>
+                            <WaitingPoolPanel idSesi={sesi.id_sesi} />
+                          </td>
+                        </tr>
+                      )}
+                    </>
+                  )
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
       </div>
-	</div>
+
       {/* MODAL TRANSFER SESI */}
       {showTransferModal && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
@@ -321,7 +396,7 @@ export function SesiList() {
               >
                 <option value="">-- Pilih Sesi Tujuan --</option>
                 {sesiList
-                  .filter(s => s.id_sesi !== transferSourceId) // Jangan tampilkan sesi sumber
+                  .filter(s => s.id_sesi !== transferSourceId)
                   .map((s) => (
                     <option key={s.id_sesi} value={s.id_sesi}>
                       {s.hari}, {new Date(s.tanggal).toLocaleDateString('id-ID')} - {s.sesi} ({s.jam_mulai})
