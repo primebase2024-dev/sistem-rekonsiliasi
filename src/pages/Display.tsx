@@ -98,7 +98,7 @@ export function Display() {
 
       setInfoSesi({
         nama_paroki: namaParoki,
-        sesi: `${namaPekan} - ${sesi.hari || ''}`,
+        sesi: `${namaPekan} - ${sesi.sesi || ''}`,
         hari: sesi.hari || '',
         tanggal: sesi.tanggal || '',
         jam_mulai: sesi.jam_mulai || '',
