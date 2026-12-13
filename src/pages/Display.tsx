@@ -203,100 +203,102 @@ export function Display() {
         )}
 
         {!errorMessage && (
-          <>
-            {/* GRID RUANG - 4 kolom, scroll jika lebih */}
-            <div className="flex-1 overflow-y-auto">
-              <div className="grid grid-cols-4 gap-3 auto-rows-fr">
-                {ruangList.length === 0 ? (
-                  <div className="col-span-4 flex items-center justify-center h-48 text-slate-500 text-xl">
-                    {infoSesi.nama_paroki === 'Belum Ada Sesi' ? 'Belum ada sesi yang dibuka.' : 'Belum ada ruang aktif.'}
-                  </div>
-                ) : (
-                  ruangList.map(ruang => {
-                    const called = ruang.peserta.filter((p: any) => p.status === 'CALLED')
-                    const allocated = ruang.peserta.filter((p: any) => p.status === 'ALLOCATED')
-                    const isPaused = ruang.status === 'PAUSE'
-                    
-                    return (
-                      <div 
-                        key={ruang.id_ruang} 
-                        className={`rounded-xl p-3 border flex flex-col shadow-lg transition-all duration-300 relative ${
-                          isPaused 
-                            ? 'bg-slate-800/50 border-slate-600 opacity-60 grayscale' 
-                            : 'bg-slate-800 border-slate-700'
-                        }`}
-                      >
-                        {/* Status Badge */}
-                        <div className={`absolute top-0 right-0 px-2 py-1 rounded-bl-lg text-xs font-bold ${
-                          ruang.status === 'SERVING' ? 'bg-green-600 text-white' : 
-                          ruang.status === 'READY' ? 'bg-blue-600 text-white' : 
-                          ruang.status === 'PAUSE' ? 'bg-orange-600 text-white' :
-                          'bg-slate-600 text-slate-300'
-                        }`}>
-                          {ruang.status}
-                        </div>
-
-                        {/* Header Ruang */}
-                        <h2 className="text-lg font-bold text-white mb-2 border-b border-slate-700 pb-2">
-                          RUANG {ruang.nomor_ruang} <span className="text-slate-400 text-sm font-normal">- {ruang.nama_ruang}</span>
-                        </h2>
-
-                        {/* DIPANGGIL */}
-                        {called.length > 0 && (
-                          <div className="mb-2">
-                            <p className="text-xs text-yellow-400 uppercase mb-1 font-semibold">Dipanggil</p>
-                            <div className="flex flex-wrap gap-1">
-                              {called.map((p: any) => (
-                                <span key={p.id_peserta} className="text-3xl font-bold text-yellow-400 bg-yellow-900/30 border-2 border-yellow-600 px-3 py-1 rounded">
-                                  {formatNomor(p)}
-                                </span>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        {/* MENUNGGU */}
-                        <div className="flex-1 min-h-0">
-                          <p className="text-xs text-blue-400 uppercase mb-1 font-semibold">Menunggu ({allocated.length})</p>
-                          {allocated.length > 0 ? (
-                            <div className="flex flex-wrap gap-1 max-h-32 overflow-y-auto">
-                              {allocated.map((p: any) => (
-                                <span key={p.id_peserta} className="text-2xl font-semibold text-blue-300 bg-blue-900/30 border border-blue-800 px-2 py-1 rounded">
-                                  {formatNomor(p)}
-                                </span>
-                              ))}
-                            </div>
-                          ) : (
-                            <p className="text-slate-600 text-xs">-</p>
-                          )}
-                        </div>
+          <div className="flex-1 overflow-y-auto">
+            {/* GRID AUTO-FIT: Ruang + Tunda jadi 1 kesatuan */}
+            <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3 auto-rows-fr">
+              
+              {/* === RUANG-RUANG === */}
+              {ruangList.length === 0 ? (
+                <div className="col-span-full flex items-center justify-center h-48 text-slate-500 text-xl">
+                  {infoSesi.nama_paroki === 'Belum Ada Sesi' ? 'Belum ada sesi yang dibuka.' : 'Belum ada ruang aktif.'}
+                </div>
+              ) : (
+                ruangList.map(ruang => {
+                  const called = ruang.peserta.filter((p: any) => p.status === 'CALLED')
+                  const allocated = ruang.peserta.filter((p: any) => p.status === 'ALLOCATED')
+                  const isPaused = ruang.status === 'PAUSE'
+                  
+                  return (
+                    <div 
+                      key={ruang.id_ruang} 
+                      className={`rounded-xl p-3 border flex flex-col shadow-lg transition-all duration-300 relative ${
+                        isPaused 
+                          ? 'bg-slate-800/50 border-slate-600 opacity-60 grayscale' 
+                          : 'bg-slate-800 border-slate-700'
+                      }`}
+                    >
+                      <div className={`absolute top-0 right-0 px-2 py-1 rounded-bl-lg text-xs font-bold ${
+                        ruang.status === 'SERVING' ? 'bg-green-600 text-white' : 
+                        ruang.status === 'READY' ? 'bg-blue-600 text-white' : 
+                        ruang.status === 'PAUSE' ? 'bg-orange-600 text-white' :
+                        'bg-slate-600 text-slate-300'
+                      }`}>
+                        {ruang.status}
                       </div>
-                    )
-                  })
-                )}
-              </div>
-            </div>
 
-            {/* KOLOM TUNDA (SIAP) - Styling sama seperti kotak ruang */}
-            <div className="w-1/4 bg-slate-800 rounded-xl p-3 border border-slate-700 flex flex-col shadow-lg">
-              <h2 className="text-lg font-bold text-emerald-400 mb-2 border-b border-slate-700 pb-2">
-                ✅ Tunda (Siap)
-              </h2>
-              <div className="flex-1 overflow-y-auto space-y-2">
-                {deferredList.length === 0 ? (
-                  <div className="flex items-center justify-center h-full text-slate-600 text-sm text-center">
-                    Tidak ada
-                  </div>
-                ) : (
-                  deferredList.map((p: any) => (
-                    <div key={p.id_peserta} className="bg-emerald-900/30 border-2 border-emerald-600 rounded-lg p-3 text-center">
-                      <span className="text-3xl font-bold text-emerald-400">{formatNomor(p)}</span>
+                      <h2 className="text-lg font-bold text-white mb-2 border-b border-slate-700 pb-2">
+                        RUANG {ruang.nomor_ruang} <span className="text-slate-400 text-sm font-normal">- {ruang.nama_ruang}</span>
+                      </h2>
+
+                      {called.length > 0 && (
+                        <div className="mb-2">
+                          <p className="text-xs text-yellow-400 uppercase mb-1 font-semibold">Dipanggil</p>
+                          <div className="flex flex-wrap gap-1">
+                            {called.map((p: any) => (
+                              <span key={p.id_peserta} className="text-3xl font-bold text-yellow-400 bg-yellow-900/30 border-2 border-yellow-600 px-3 py-1 rounded">
+                                {formatNomor(p)}
+                              </span>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      <div className="flex-1 min-h-0">
+                        <p className="text-xs text-blue-400 uppercase mb-1 font-semibold">Menunggu ({allocated.length})</p>
+                        {allocated.length > 0 ? (
+                          <div className="flex flex-wrap gap-1 max-h-32 overflow-y-auto">
+                            {allocated.map((p: any) => (
+                              <span key={p.id_peserta} className="text-2xl font-semibold text-blue-300 bg-blue-900/30 border border-blue-800 px-2 py-1 rounded">
+                                {formatNomor(p)}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="text-slate-600 text-xs">-</p>
+                        )}
+                      </div>
                     </div>
-                  ))
-                )}
+                  )
+                })
+              )}
+
+              {/* === KOLOM TUNDA (SIAP) — SEKARANG DI DALAM GRID === */}
+              <div className="rounded-xl p-3 border border-emerald-700 bg-slate-800 flex flex-col shadow-lg relative">
+                <div className="absolute top-0 right-0 px-2 py-1 rounded-bl-lg text-xs font-bold bg-emerald-600 text-white">
+                  ✅ TUNDA
+                </div>
+
+                <h2 className="text-lg font-bold text-emerald-400 mb-2 border-b border-slate-700 pb-2">
+                  Tunda (Siap)
+                </h2>
+
+                <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
+                  {deferredList.length === 0 ? (
+                    <div className="flex items-center justify-center h-32 text-slate-600 text-sm text-center">
+                      Tidak ada
+                    </div>
+                  ) : (
+                    deferredList.map((p: any) => (
+                      <div key={p.id_peserta} className="bg-emerald-900/30 border-2 border-emerald-600 rounded-lg p-3 text-center">
+                        <span className="text-3xl font-bold text-emerald-400">{formatNomor(p)}</span>
+                      </div>
+                    ))
+                  )}
+                </div>
               </div>
+
             </div>
-          </>
+          </div>
         )}
       </main>
 
