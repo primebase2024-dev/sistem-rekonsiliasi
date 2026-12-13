@@ -2,7 +2,7 @@ import { useState, useEffect, type FormEvent } from 'react'
 import { useSearchParams, useNavigate } from 'react-router-dom'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
-import { WaitingPoolPanel } from './WaitingPoolPanel'  // ← IMPORT BARU
+import { WaitingPoolPanel } from './WaitingPoolPanel'  // ← import panel pool
 
 interface Pekan {
   id_pekan: string
@@ -22,36 +22,42 @@ interface Sesi {
   status: 'DRAFT' | 'OPEN' | 'CLOSED'
 }
 
+const emptyForm = {
+  id_pekan: '',
+  hari: '',
+  tanggal: '',
+  sesi: '',
+  jam_mulai: '',
+  jam_selesai: '',
+  kapasitas_tunggu: 5
+}
+
 export function SesiList() {
   const { user } = useAuth()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
-  
+
   const [pekanList, setPekanList] = useState<Pekan[]>([])
   const [sesiList, setSesiList] = useState<Sesi[]>([])
   const [loading, setLoading] = useState(true)
   const [showForm, setShowForm] = useState(false)
   const [selectedPekanId, setSelectedPekanId] = useState('')
-  
+
   // State untuk Modal Transfer
   const [showTransferModal, setShowTransferModal] = useState(false)
   const [transferSourceId, setTransferSourceId] = useState<string | null>(null)
   const [transferTargetId, setTransferTargetId] = useState('')
   const [transferLoading, setTransferLoading] = useState(false)
-  
+
   // State untuk Expandable Row Sisa Antrian
   const [expandedSesiId, setExpandedSesiId] = useState<string | null>(null)
   const [sisaAntrianCount, setSisaAntrianCount] = useState<Record<string, number>>({})
-  
-  const [formData, setFormData] = useState({
-    id_pekan: '',
-    hari: '',
-    tanggal: '',
-    sesi: '',
-    jam_mulai: '',
-    jam_selesai: '',
-    kapasitas_tunggu: 5
-  })
+
+  // ✅ BARU: penanda mode edit
+  const [editingSesiId, setEditingSesiId] = useState<string | null>(null)
+  const [editingSesiStatus, setEditingSesiStatus] = useState<string | null>(null)  // ✅ BARU
+  const [formData, setFormData] = useState(emptyForm)
+  const isLocked = editingSesiStatus === 'OPEN'
 
   useEffect(() => {
     fetchPekan()
@@ -65,16 +71,17 @@ export function SesiList() {
   }, [selectedPekanId])
 
   async function fetchPekan() {
-    const { data } = await supabase.from('rekonsiliasi_pekan').select('id_pekan, kode_pekan, nama_pekan').order('created_at', { ascending: false })
+    const { data } = await supabase
+      .from('rekonsiliasi_pekan')
+      .select('id_pekan, kode_pekan, nama_pekan')
+      .order('created_at', { ascending: false })
     if (data) setPekanList(data)
   }
 
-  // --- FUNGSI BARU: Hitung sisa antrian per sesi ---
+  // ✅ Hitung sisa antrian per sesi
   async function fetchSisaAntrianCount(sesiIds: string[]) {
     if (sesiIds.length === 0) return
-    
     const counts: Record<string, number> = {}
-    
     for (const id of sesiIds) {
       const { count } = await supabase
         .from('rekonsiliasi_peserta')
@@ -83,7 +90,6 @@ export function SesiList() {
         .eq('status', 'WAITING')
       counts[id] = count || 0
     }
-    
     setSisaAntrianCount(counts)
   }
 
@@ -98,7 +104,6 @@ export function SesiList() {
     if (error) console.error('Error fetching sesi:', error)
     else {
       setSesiList(data || [])
-      // Hitung sisa antrian untuk semua sesi
       if (data && data.length > 0) {
         fetchSisaAntrianCount(data.map(s => s.id_sesi))
       }
@@ -106,21 +111,84 @@ export function SesiList() {
     setLoading(false)
   }
 
+  // ✅ BARU: mulai mode CREATE (form kosong)
+  function startCreate() {
+    if (!selectedPekanId) { alert('Pilih Pekan terlebih dahulu!'); return }
+    setEditingSesiId(null)
+    setEditingSesiStatus(null)   // ✅ BARU
+    setFormData({ ...emptyForm, id_pekan: selectedPekanId })
+    setShowForm(true)
+  }
+
+  // ✅ BARU: mulai mode EDIT (isi form dari data sesi)
+  function startEdit(sesi: Sesi) {
+    setEditingSesiId(sesi.id_sesi)
+    setEditingSesiStatus(sesi.status)   // ✅ BARU: simpan status untuk cek "OPEN"
+    setFormData({
+      id_pekan: sesi.id_pekan,
+      hari: sesi.hari,
+      tanggal: sesi.tanggal?.slice(0, 10) || '',
+      sesi: sesi.sesi,
+      jam_mulai: sesi.jam_mulai,
+      jam_selesai: sesi.jam_selesai,
+      kapasitas_tunggu: sesi.kapasitas_tunggu
+    })
+    setShowForm(true)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  // ✅ BARU: keluar mode edit
+  function cancelEdit() {
+    setEditingSesiId(null)
+    setEditingSesiStatus(null)   // ✅ BARU
+    setShowForm(false)
+    setFormData(emptyForm)
+  }
+
+  // ✅ DUAL-MODE: INSERT kalau create, UPDATE kalau edit
   async function handleSubmit(e: FormEvent) {
     e.preventDefault()
-    const { error } = await supabase.from('rekonsiliasi_sesi').insert([{
-      ...formData,
-      id_pekan: selectedPekanId,
-      created_by: user?.id,
-      status: 'DRAFT'
-    }])
 
-    if (error) alert('Gagal membuat sesi: ' + error.message)
-    else {
-      alert('Sesi berhasil dibuat!')
-      setShowForm(false)
-      setFormData({ id_pekan: selectedPekanId, hari: '', tanggal: '', sesi: '', jam_mulai: '', jam_selesai: '', kapasitas_tunggu: 5 })
-      fetchSesi(selectedPekanId)
+    if (editingSesiId) {
+      const payload: any = {
+        sesi: formData.sesi,
+        jam_mulai: formData.jam_mulai,
+        jam_selesai: formData.jam_selesai,
+        kapasitas_tunggu: formData.kapasitas_tunggu
+      }
+      // ✅ Hanya kirim hari/tanggal kalau BUKAN sesi OPEN
+      if (editingSesiStatus !== 'OPEN') {
+        payload.hari = formData.hari
+        payload.tanggal = formData.tanggal
+      }
+
+      const { error } = await supabase
+        .from('rekonsiliasi_sesi')
+        .update(payload)
+        .eq('id_sesi', editingSesiId)
+
+      if (error) alert('Gagal update sesi: ' + error.message)
+      else {
+        alert('Sesi berhasil diperbarui!')
+        cancelEdit()
+        fetchSesi(selectedPekanId)
+      }
+    } else {
+      // --- INSERT (kode lama) ---
+      const { error } = await supabase.from('rekonsiliasi_sesi').insert([{
+        ...formData,
+        id_pekan: selectedPekanId,
+        created_by: user?.id,
+        status: 'DRAFT'
+      }])
+
+      if (error) alert('Gagal membuat sesi: ' + error.message)
+      else {
+        alert('Sesi berhasil dibuat!')
+        setShowForm(false)
+        setFormData({ ...emptyForm, id_pekan: selectedPekanId })
+        fetchSesi(selectedPekanId)
+      }
     }
   }
 
@@ -134,9 +202,7 @@ export function SesiList() {
         p_id_sesi: sesiId,
         p_new_status: newStatus
       })
-
       if (error) throw error
-
       if (data.success) {
         alert(`Sesi berhasil ${newStatus === 'OPEN' ? 'dibuka' : 'ditutup'}!`)
         fetchSesi(selectedPekanId)
@@ -171,9 +237,7 @@ export function SesiList() {
         p_id_sesi_sumber: transferSourceId,
         p_id_sesi_tujuan: transferTargetId
       })
-
       if (error) throw error
-
       if (data.success) {
         alert(`Berhasil memindahkan ${data.count} peserta ke sesi tujuan!`)
         setShowTransferModal(false)
@@ -193,13 +257,10 @@ export function SesiList() {
       <div className="flex justify-between items-center">
         <p className="text-gray-600">Kelola sesi rekonsiliasi untuk setiap pekan.</p>
         <button
-          onClick={() => {
-            if (!selectedPekanId) { alert('Pilih Pekan terlebih dahulu!'); return }
-            setShowForm(!showForm)
-          }}
+          onClick={startCreate}
           className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-medium transition"
         >
-          {showForm ? 'Batal' : '+ Buat Sesi Baru'}
+          {editingSesiId ? '+ Buat Sesi Baru' : (showForm ? 'Batal' : '+ Buat Sesi Baru')}
         </button>
       </div>
 
@@ -217,39 +278,94 @@ export function SesiList() {
           ))}
         </select>
       </div>
-
-      {/* Form Buat Sesi */}
+      
+      {/* Form Buat / Edit Sesi */}
       {showForm && selectedPekanId && (
-        <form onSubmit={handleSubmit} className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 space-y-4">
-          <h3 className="text-lg font-semibold text-gray-900">Form Sesi Baru</h3>
+        <form
+          onSubmit={handleSubmit}
+          className={`bg-white p-6 rounded-xl shadow-sm border space-y-4 ${
+            editingSesiId ? 'border-indigo-400 ring-2 ring-indigo-100' : 'border-gray-200'
+          }`}
+        >
+          <div className="flex justify-between items-center">
+            <h3 className="text-lg font-semibold text-gray-900">
+              {editingSesiId ? '✏️ Edit Sesi' : 'Form Sesi Baru'}
+            </h3>
+            {editingSesiId && (
+              <span className="text-xs text-indigo-600 font-medium bg-indigo-50 px-2 py-1 rounded">
+                Mode Edit — status diubah via tombol Buka/Tutup
+              </span>
+            )}
+          </div>
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Hari</label>
-              <input required type="text" className="w-full border border-gray-300 rounded-lg px-3 py-2" placeholder="Contoh: Sabtu" value={formData.hari} onChange={e => setFormData({...formData, hari: e.target.value})} />
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Hari {isLocked && <span className="text-xs text-red-500 font-normal">🔒 terkunci (sesi OPEN)</span>}
+              </label>
+              <input
+                required
+                type="text"
+                disabled={isLocked}   // ✅ KUNCI saat OPEN
+                className={`w-full border rounded-lg px-3 py-2 ${
+                  isLocked
+                    ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed'
+                    : 'border-gray-300 focus:ring-2 focus:ring-indigo-500 outline-none'
+                }`}
+                placeholder="Contoh: Sabtu"
+                value={formData.hari}
+                onChange={e => setFormData({ ...formData, hari: e.target.value })}
+              />
             </div>
+
             <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Tanggal</label>
-              <input required type="date" className="w-full border border-gray-300 rounded-lg px-3 py-2" value={formData.tanggal} onChange={e => setFormData({...formData, tanggal: e.target.value})} />
+              <label className="block text-sm font-medium text-gray-700 mb-1">
+                Tanggal {isLocked && <span className="text-xs text-red-500 font-normal">🔒 terkunci (sesi OPEN)</span>}
+              </label>
+              <input
+                required
+                type="date"
+                disabled={isLocked}   // ✅ KUNCI saat OPEN
+                className={`w-full border rounded-lg px-3 py-2 ${
+                  isLocked
+                    ? 'bg-gray-100 border-gray-200 text-gray-400 cursor-not-allowed'
+                    : 'border-gray-300 focus:ring-2 focus:ring-indigo-500 outline-none'
+                }`}
+                value={formData.tanggal}
+                onChange={e => setFormData({ ...formData, tanggal: e.target.value })}
+              />
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Nama Sesi</label>
-              <input required type="text" className="w-full border border-gray-300 rounded-lg px-3 py-2" placeholder="Contoh: Sesi I" value={formData.sesi} onChange={e => setFormData({...formData, sesi: e.target.value})} />
+              <input required type="text" className="w-full border border-gray-300 rounded-lg px-3 py-2" placeholder="Contoh: Sesi I" value={formData.sesi} onChange={e => setFormData({ ...formData, sesi: e.target.value })} />
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Kapasitas Tunggu</label>
-              <input required type="number" min="1" className="w-full border border-gray-300 rounded-lg px-3 py-2" value={formData.kapasitas_tunggu} onChange={e => setFormData({...formData, kapasitas_tunggu: parseInt(e.target.value)})} />
+              <input required type="number" min="1" className="w-full border border-gray-300 rounded-lg px-3 py-2" value={formData.kapasitas_tunggu} onChange={e => setFormData({ ...formData, kapasitas_tunggu: parseInt(e.target.value) })} />
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Jam Mulai</label>
-              <input required type="time" className="w-full border border-gray-300 rounded-lg px-3 py-2" value={formData.jam_mulai} onChange={e => setFormData({...formData, jam_mulai: e.target.value})} />
+              <input required type="time" className="w-full border border-gray-300 rounded-lg px-3 py-2" value={formData.jam_mulai} onChange={e => setFormData({ ...formData, jam_mulai: e.target.value })} />
             </div>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Jam Selesai</label>
-              <input required type="time" className="w-full border border-gray-300 rounded-lg px-3 py-2" value={formData.jam_selesai} onChange={e => setFormData({...formData, jam_selesai: e.target.value})} />
+              <input required type="time" className="w-full border border-gray-300 rounded-lg px-3 py-2" value={formData.jam_selesai} onChange={e => setFormData({ ...formData, jam_selesai: e.target.value })} />
             </div>
           </div>
-          <div className="flex justify-end pt-4">
-            <button type="submit" className="bg-green-600 hover:bg-green-700 text-white px-6 py-2 rounded-lg font-medium transition">Simpan Sesi</button>
+
+          <div className="flex justify-end gap-3 pt-4">
+            {editingSesiId && (
+              <button
+                type="button"
+                onClick={cancelEdit}
+                className="px-6 py-2 text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg font-medium transition"
+              >
+                Batal
+              </button>
+            )}
+            <button type="submit" className="bg-green-600 hover:bg-green-700 text-white px-6 py-2 rounded-lg font-medium transition">
+              {editingSesiId ? '💾 Simpan Perubahan' : 'Simpan Sesi'}
+            </button>
           </div>
         </form>
       )}
@@ -276,11 +392,12 @@ export function SesiList() {
               ) : (
                 sesiList.map((sesi) => {
                   const isExpanded = expandedSesiId === sesi.id_sesi
+                  const isEditing = editingSesiId === sesi.id_sesi
                   const sisaCount = sisaAntrianCount[sesi.id_sesi] || 0
-                  
+
                   return (
                     <>
-                      <tr key={sesi.id_sesi} className="hover:bg-gray-50">
+                      <tr key={sesi.id_sesi} className={`hover:bg-gray-50 ${isEditing ? 'bg-indigo-50' : ''}`}>
                         <td className="px-6 py-4 whitespace-nowrap">
                           <div className="text-sm font-medium text-gray-900">{sesi.hari}</div>
                           <div className="text-sm text-gray-500">{new Date(sesi.tanggal).toLocaleDateString('id-ID')}</div>
@@ -294,15 +411,12 @@ export function SesiList() {
                               sesi.status === 'OPEN' ? 'bg-green-100 text-green-800' :
                               sesi.status === 'CLOSED' ? 'bg-gray-100 text-gray-800' : 'bg-yellow-100 text-yellow-800'
                             }`}>{sesi.status}</span>
-                            
-                            {/* BADGE SISA ANTRIAN — KLIK UNTUK EXPAND */}
+
                             {sesi.status === 'OPEN' && sisaCount > 0 && (
                               <button
                                 onClick={() => setExpandedSesiId(isExpanded ? null : sesi.id_sesi)}
                                 className={`px-2 py-1 text-xs font-bold rounded-full transition-all ${
-                                  isExpanded 
-                                    ? 'bg-indigo-600 text-white' 
-                                    : 'bg-blue-100 text-blue-800 hover:bg-blue-200'
+                                  isExpanded ? 'bg-indigo-600 text-white' : 'bg-blue-100 text-blue-800 hover:bg-blue-200'
                                 }`}
                                 title="Klik untuk lihat detail nomor antrian"
                               >
@@ -312,15 +426,24 @@ export function SesiList() {
                           </div>
                         </td>
                         <td className="px-6 py-4 whitespace-nowrap text-sm font-medium space-x-2">
-                          <button 
+                          {/* ✅ BARU: Tombol Edit */}
+                          <button
+                            onClick={() => startEdit(sesi)}
+                            className="text-gray-700 hover:text-gray-900 font-semibold bg-gray-100 hover:bg-gray-200 px-2 py-1 rounded transition"
+                            title="Edit data sesi"
+                          >
+                            ✏️ Edit
+                          </button>
+
+                          <button
                             onClick={() => navigate(`/admin/ruang?sesi=${sesi.id_sesi}`)}
                             className="text-indigo-600 hover:text-indigo-900 font-semibold"
                           >
                             Kelola Ruang →
                           </button>
-                          
+
                           {sesi.status === 'DRAFT' && (
-                            <button 
+                            <button
                               onClick={() => handleStatusChange(sesi.id_sesi, 'OPEN')}
                               className="text-green-600 hover:text-green-900 font-semibold bg-green-50 px-2 py-1 rounded"
                               title="Aktifkan sesi ini"
@@ -328,9 +451,9 @@ export function SesiList() {
                               Buka Sesi
                             </button>
                           )}
-                          
+
                           {sesi.status === 'OPEN' && (
-                            <button 
+                            <button
                               onClick={() => handleStatusChange(sesi.id_sesi, 'CLOSED')}
                               className="text-red-600 hover:text-red-900 font-semibold bg-red-50 px-2 py-1 rounded"
                               title="Tutup sesi ini"
@@ -338,8 +461,8 @@ export function SesiList() {
                               Tutup Sesi
                             </button>
                           )}
-                          
-                          <button 
+
+                          <button
                             onClick={() => openTransferModal(sesi.id_sesi)}
                             className="text-orange-600 hover:text-orange-900 font-semibold bg-orange-50 px-2 py-1 rounded"
                             title="Pindahkan sisa antrian ke sesi lain"
@@ -348,8 +471,8 @@ export function SesiList() {
                           </button>
                         </td>
                       </tr>
-                      
-                      {/* EXPANDED ROW — TAMPILKAN POOL ANTRIAN */}
+
+                      {/* EXPANDED ROW — POOL ANTRIAN */}
                       {isExpanded && sesi.status === 'OPEN' && (
                         <tr key={`${sesi.id_sesi}-expanded`}>
                           <td colSpan={6} className="px-6 py-4 bg-indigo-50 border-t-2 border-indigo-200">
@@ -383,10 +506,10 @@ export function SesiList() {
           <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 space-y-4">
             <h3 className="text-xl font-bold text-gray-900">Transfer Sisa Antrian</h3>
             <p className="text-sm text-gray-600">
-              Pindahkan semua peserta yang belum dilayani (Waiting, Allocated, Called, Deferred) dari sesi ini ke sesi tujuan. 
+              Pindahkan semua peserta yang belum dilayani (Waiting, Allocated, Called, Deferred) dari sesi ini ke sesi tujuan.
               Status mereka akan direset menjadi <strong>WAITING</strong>.
             </p>
-            
+
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Pilih Sesi Tujuan:</label>
               <select
