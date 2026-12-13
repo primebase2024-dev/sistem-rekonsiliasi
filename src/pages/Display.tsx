@@ -236,13 +236,14 @@ export function Display() {
                         {ruang.status}
                       </div>
 
-                      <h2 className="text-lg font-bold text-white mb-2 border-b border-slate-700 pb-2">
-                        RUANG {ruang.nomor_ruang} <span className="text-slate-400 text-sm font-normal">- {ruang.nama_ruang}</span>
+                      <h2 className="text-white mb-2 border-b border-slate-700 pb-2 flex items-baseline gap-2">
+                        <span className="text-sm font-medium text-slate-500">RUANG {ruang.nomor_ruang}</span>
+                        <span className="text-xl font-bold text-white">- {ruang.nama_ruang}</span>
                       </h2>
 
                       {called.length > 0 && (
                         <div className="mb-2">
-                          <p className="text-xs text-yellow-400 uppercase mb-1 font-semibold">Dipanggil</p>
+                          <p className="text-base text-yellow-400 uppercase mb-2 font-bold tracking-wider">DIPANGGIL</p>
                           <div className="flex flex-wrap gap-1">
                             {called.map((p: any) => (
                               <span key={p.id_peserta} className="text-3xl font-bold text-yellow-400 bg-yellow-900/30 border-2 border-yellow-600 px-3 py-1 rounded">
@@ -254,7 +255,7 @@ export function Display() {
                       )}
 
                       <div className="flex-1 min-h-0">
-                        <p className="text-xs text-blue-400 uppercase mb-1 font-semibold">Menunggu ({allocated.length})</p>
+                        <p className="text-base text-blue-400 uppercase mb-2 font-bold tracking-wider">MENUNGGU ({allocated.length})</p>
                         {allocated.length > 0 ? (
                           <div className="flex flex-wrap gap-1 max-h-32 overflow-y-auto">
                             {allocated.map((p: any) => (
@@ -279,7 +280,7 @@ export function Display() {
                 </div>
 
                 <h2 className="text-lg font-bold text-emerald-400 mb-2 border-b border-slate-700 pb-2">
-                  Tunda (Siap)
+                  Tunda (Hubungi Petugas Pintu)
                 </h2>
 
                 <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
