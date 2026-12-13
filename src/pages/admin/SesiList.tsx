@@ -260,7 +260,7 @@ export function SesiList() {
           onClick={startCreate}
           className="bg-indigo-600 hover:bg-indigo-700 text-white px-4 py-2 rounded-lg font-medium transition"
         >
-          {editingSesiId ? '+ Buat Sesi Baru' : (showForm ? 'Batal' : '+ Buat Sesi Baru')}
+          {editingSesiId ? 'Batal Edit'  : (showForm ? 'Batal' : '+ Buat Sesi Baru')}
         </button>
       </div>
 
