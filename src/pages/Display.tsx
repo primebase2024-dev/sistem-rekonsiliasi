@@ -236,10 +236,10 @@ export function Display() {
                         {ruang.status}
                       </div>
 
-                      <h2 className="text-white mb-2 border-b border-slate-700 pb-2 flex items-baseline gap-2">
-                        <span className="text-sm font-medium text-slate-500">RUANG {ruang.nomor_ruang}</span>
-                        <span className="text-xl font-bold text-white">- {ruang.nama_ruang}</span>
-                      </h2>
+                      <div className="mb-2 border-b border-slate-700 pb-2">
+                        <p className="text-sm font-medium text-slate-400">RUANG {ruang.nomor_ruang}</p>
+                        <h2 className="text-2xl font-bold text-white">{ruang.nama_ruang}</h2>
+                      </div>
 
                       {called.length > 0 && (
                         <div className="mb-2">
