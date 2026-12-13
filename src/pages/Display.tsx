@@ -238,7 +238,7 @@ export function Display() {
 
                       <div className="mb-2 border-b border-slate-700 pb-2">
                         <p className="text-sm font-medium text-slate-400">RUANG {ruang.nomor_ruang}</p>
-                        <h2 className="text-2xl font-bold text-white">{ruang.nama_ruang}</h2>
+                        <h2 className="text-xl font-bold text-white">{ruang.nama_ruang}</h2>
                       </div>
 
                       {called.length > 0 && (
@@ -278,10 +278,11 @@ export function Display() {
                 <div className="absolute top-0 right-0 px-2 py-1 rounded-bl-lg text-xs font-bold bg-emerald-600 text-white">
                   ✅ TUNDA
                 </div>
-
-                <h2 className="text-lg font-bold text-emerald-400 mb-2 border-b border-slate-700 pb-2">
-                  Tunda (Hubungi Petugas Pintu)
-                </h2>
+                
+                <div className="mb-2 border-b border-slate-700 pb-2">
+                  <h2 className="text-sm font-medium text-slate-400">Tunda</h2>
+                  <p className="text-xl font-bold text-white">Hubungi Petugas Pintu</p>
+                </div>
 
                 <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
                   {deferredList.length === 0 ? (
