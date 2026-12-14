@@ -442,13 +442,13 @@ export function SesiList() {
                             Kelola Ruang →
                           </button>
 
-                          {sesi.status === 'DRAFT' && (
+                          {(sesi.status === 'DRAFT' || sesi.status === 'CLOSED') && (
                             <button
                               onClick={() => handleStatusChange(sesi.id_sesi, 'OPEN')}
                               className="text-green-600 hover:text-green-900 font-semibold bg-green-50 px-2 py-1 rounded"
-                              title="Aktifkan sesi ini"
+                              title={sesi.status === 'CLOSED' ? 'Buka kembali sesi ini' : 'Aktifkan sesi ini'}
                             >
-                              Buka Sesi
+                              {sesi.status === 'CLOSED' ? '🔄 Buka Kembali' : 'Buka Sesi'}
                             </button>
                           )}
 
