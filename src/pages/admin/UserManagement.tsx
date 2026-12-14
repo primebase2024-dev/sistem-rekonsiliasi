@@ -34,31 +34,29 @@ export function UserManagement() {
   const [inviteResult, setInviteResult] = useState<string | null>(null)
   const [copyStatus, setCopyStatus] = useState('')
 
+  // State untuk Edit User & Reset Password
   const [processing, setProcessing] = useState(false)
   const [editingUserId, setEditingUserId] = useState<string | null>(null)
   const [editFormData, setEditFormData] = useState({ role: '', is_active: true })
 
+  // State untuk Reset Password Message
   const [resetMessage, setResetMessage] = useState<string | null>(null)
   const [resetTargetEmail, setResetTargetEmail] = useState<string>('')
 
   useEffect(() => {
-    fetchData()  // ✅ HAPUS KONDISI if (profile?.tenant_id)
+    if (profile?.tenant_id) {
+      fetchData()
+    }
   }, [profile])
 
   async function fetchData() {
     setLoading(true)
     
-    // ✅ FIX: Conditional filter untuk Administrator
-    let query = supabase
+    const { data: usersData, error: usersError } = await supabase
       .from('profiles')
-      .select('id, full_name, email, role, is_active')
+      .select('id, full_name, email, role, is_active') 
+      .eq('tenant_id', profile?.tenant_id)
       .order('full_name')
-
-    if (profile?.tenant_id) {
-      query = query.eq('tenant_id', profile.tenant_id)
-    }
-
-    const { data: usersData, error: usersError } = await query
 
     if (usersError) console.error('Error fetching users:', usersError)
 
@@ -82,11 +80,13 @@ export function UserManagement() {
     return inviter ? inviter.full_name : 'Admin (ID tidak dikenal)'
   }
 
+  // Fungsi helper untuk generate pesan undangan
   function generateInviteMessage(fullName: string, email: string, role: string) {
     const registerUrl = `${window.location.origin}/register`
     return `Salve *${fullName}*,\n\nAnda diundang untuk menjadi *${role}* di Sistem Antrian Rekonsiliasi.\n\nSilakan lakukan pendaftaran menggunakan email ini: \n *${email}*\n\nLink Pendaftaran:\n*${registerUrl}*\n\nSelamat melayani. Berkah Dalem.`
   }
 
+  // Fungsi helper untuk generate pesan Reset Password
   function generateResetMessage(fullName: string, email: string) {
     const loginUrl = `${window.location.origin}/login`
     return `Salve *${fullName}*,\n\nPassword akun Anda telah direset oleh Admin.\n\nSilakan buka link berikut untuk membuat password baru:\n*${loginUrl}*\n\nKemudian klik tombol *"Lupa Password?"* dan masukkan email:\n*${email}*\n\nLink reset akan dikirim ke email Anda. Buat password baru dan segera login.\n\nSelamat melayani. Berkah Dalem.`
@@ -140,6 +140,7 @@ export function UserManagement() {
     fetchData()
   }
 
+  // Fungsi baru: Salin ulang pesan undangan dari tabel "Menunggu Pendaftaran"
   async function handleResendInvite(invite: Invite) {
     const message = generateInviteMessage(
       invite.full_name || 'Petugas', 
@@ -157,9 +158,11 @@ export function UserManagement() {
       console.log('Gagal auto-copy')
     }
     
+    // Scroll ke atas agar user melihat pesan
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
+  // Fungsi baru: Reset Password via salin pesan
   async function handleResetPassword(email: string, fullName: string) {
     if (!email) {
       alert('User ini tidak memiliki email yang terdaftar.')
@@ -175,6 +178,7 @@ export function UserManagement() {
       
       if (error) throw error
       
+      // Generate pesan yang bisa disalin
       const message = generateResetMessage(fullName, email)
       setResetMessage(message)
       setResetTargetEmail(email)
@@ -187,6 +191,7 @@ export function UserManagement() {
         console.log('Gagal auto-copy')
       }
       
+      // Scroll ke atas
       window.scrollTo({ top: 0, behavior: 'smooth' })
     } catch (err: any) {
       alert('Gagal mengirim link reset: ' + err.message)
@@ -238,6 +243,7 @@ export function UserManagement() {
 
   return (
     <div className="space-y-6">
+      {/* HEADER - Tombol selalu terlihat */}
       <div className="flex justify-between items-center">
         <h2 className="text-2xl font-bold text-gray-900">Kelola User & Undangan</h2>
         <button
@@ -256,6 +262,7 @@ export function UserManagement() {
         <strong>Cara Kerja:</strong> Masukkan Nama dan Email petugas. Sistem akan menyimpan data undangan dan menyalin <strong>Pesan Undangan Lengkap</strong> ke clipboard Anda.
       </div>
 
+      {/* HASIL UNDANGAN ATAU RESET PASSWORD */}
       {inviteResult && (
         <div className="bg-green-50 border border-green-200 rounded-xl p-6 space-y-4">
           <div className="flex items-start gap-3">
@@ -287,6 +294,7 @@ export function UserManagement() {
         </div>
       )}
 
+      {/* FORM UNDANGAN */}
       {showInviteForm && !inviteResult && (
         <form onSubmit={handleInvite} className="bg-white p-6 rounded-xl shadow-sm border border-gray-200 space-y-4">
           <h3 className="text-lg font-semibold text-gray-900">Form Undangan Petugas</h3>
@@ -336,6 +344,7 @@ export function UserManagement() {
         </form>
       )}
 
+      {/* TABEL UNDANGAN PENDING - DENGAN TOMBOL SALIN */}
       {invites.length > 0 && (
         <div className="bg-white rounded-xl shadow-sm border border-gray-200">
           <div className="px-6 py-4 border-b border-gray-200 bg-yellow-50">
@@ -388,6 +397,7 @@ export function UserManagement() {
         </div>
       )}
 
+      {/* TABEL PETUGAS AKTIF - DENGAN RESET PW VIA SALIN PESAN */}
       <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
         <div className="px-6 py-4 border-b border-gray-200 flex justify-between items-center">
           <h3 className="text-lg font-semibold text-gray-900">Petugas Terdaftar di Paroki Ini</h3>
