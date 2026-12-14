@@ -193,22 +193,21 @@ export function SesiList() {
   }
 
   // --- LOGIKA KONTROL STATUS SESI ---
-  async function handleStatusChange(sesiId: string, newStatus: 'OPEN' | 'CLOSED') {
-    const actionText = newStatus === 'OPEN' ? 'membuka' : 'menutup'
+  async function handleStatusChange(sesiId: string, newStatus: 'DRAFT' | 'OPEN' | 'CLOSED') {
+    const actionText = newStatus === 'OPEN' ? 'membuka' : newStatus === 'CLOSED' ? 'menutup' : 'mengubah ke draft'
     if (!confirm(`Yakin ingin ${actionText} sesi ini?`)) return
 
     try {
-      const { data, error } = await supabase.rpc('rpc_update_sesi_status', {
-        p_id_sesi: sesiId,
-        p_new_status: newStatus
-      })
+      // ✅ UPDATE LANGSUNG (tanpa RPC) - bisa handle semua transisi
+      const { error } = await supabase
+        .from('rekonsiliasi_sesi')
+        .update({ status: newStatus })
+        .eq('id_sesi', sesiId)
+
       if (error) throw error
-      if (data.success) {
-        alert(`Sesi berhasil ${newStatus === 'OPEN' ? 'dibuka' : 'ditutup'}!`)
-        fetchSesi(selectedPekanId)
-      } else {
-        alert('Gagal mengubah status: ' + data.message)
-      }
+
+      alert(`Sesi berhasil ${actionText}!`)
+      fetchSesi(selectedPekanId)
     } catch (err: any) {
       alert('Error: ' + (err.message || err))
     }
@@ -459,6 +458,16 @@ export function SesiList() {
                               title="Tutup sesi ini"
                             >
                               Tutup Sesi
+                            </button>
+                          )}
+
+                          {sesi.status === 'OPEN' && (
+                            <button
+                              onClick={() => handleStatusChange(sesi.id_sesi, 'DRAFT')}
+                              className="text-gray-600 hover:text-gray-900 font-semibold bg-gray-50 px-2 py-1 rounded"
+                              title="Kembalikan ke draft"
+                            >
+                              ↩️ Ke Draft
                             </button>
                           )}
 
