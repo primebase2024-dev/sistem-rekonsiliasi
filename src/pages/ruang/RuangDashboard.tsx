@@ -3,7 +3,6 @@ import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
 import { useNavigate } from 'react-router-dom'
 
-// ✅ ARSITEKTUR: Ruang adalah aset Tenant (tidak terikat Sesi)
 interface Ruang {
   id_ruang: string
   nomor_ruang: number
@@ -11,8 +10,6 @@ interface Ruang {
   romo_nama: string
   status: string
   is_priority_room: boolean
-  // id_sesi ini hanya kita inject di frontend sebagai "Sesi Aktif Saat Ini"
-  // untuk keperluan alokasi peserta
   id_sesi: string 
   kapasitas_tunggu: number
 }
@@ -44,7 +41,6 @@ export function RuangDashboard() {
   const [servingPeserta, setServingPeserta] = useState<Peserta | null>(null)
   const [deferredList, setDeferredList] = useState<Peserta[]>([])
 
-  // State untuk Sesi Aktif (Context)
   const [currentSesiId, setCurrentSesiId] = useState<string>('')
   const [kapasitasTunggu, setKapasitasTunggu] = useState<number>(5)
 
@@ -73,8 +69,8 @@ export function RuangDashboard() {
   }
 
   useEffect(() => { 
-    fetchOpenSesi() // 1. Ambil Sesi yang sedang OPEN (Context)
-    fetchRuang()    // 2. Ambil Ruang berdasarkan Tenant (Aset)
+    fetchOpenSesi()
+    fetchRuang()
     const channel = setupRealtime()
     return () => { supabase.removeChannel(channel) }
   }, [])
@@ -90,7 +86,6 @@ export function RuangDashboard() {
     }
   }, [selectedRuangId, ruangList])
 
-  // ✅ FUNGSI 1: Ambil Sesi yang OPEN (Hanya untuk context alokasi)
   async function fetchOpenSesi() {
     let query = supabase
       .from('rekonsiliasi_sesi')
@@ -109,11 +104,9 @@ export function RuangDashboard() {
     }
   }
 
-  // ✅ FUNGSI 2: Ambil Ruang murni berdasarkan Tenant (Tanpa join sesi)
   async function fetchRuang() {
     setLoading(true)
     
-    // Query murni aset ruang milik tenant
     let query = supabase
       .from('rekonsiliasi_ruang')
       .select('id_ruang, nomor_ruang, nama_ruang, romo_nama, status, is_priority_room')
@@ -126,17 +119,16 @@ export function RuangDashboard() {
     const { data, error } = await query
 
     if (!error && data) {
-      // Mapping data: kita inject currentSesiId & kapasitasTunggu 
-      // agar komponen di bawahnya mudah mengakses context sesi aktif
       const flattened = data.map((item: any) => ({
         id_ruang: item.id_ruang, 
         nomor_ruang: item.nomor_ruang, 
         nama_ruang: item.nama_ruang,
         romo_nama: item.romo_nama, 
         status: item.status, 
-        is_priority_room: item.is_priority_room || false,
-        id_sesi: currentSesiId, // Inject context sesi aktif
-        kapasitas_tunggu: kapasitasTunggu // Inject kapasitas global sesi
+        // ✅ PERKETAT: Pastikan is_priority_room benar-benar boolean
+        is_priority_room: item.is_priority_room === true, 
+        id_sesi: currentSesiId, 
+        kapasitas_tunggu: kapasitasTunggu 
       }))
       setRuangList(flattened)
     }
@@ -146,12 +138,10 @@ export function RuangDashboard() {
   async function fetchCounters(id_sesi: string, id_ruang: string) {
     const tenantId = profile?.tenant_id
 
-    // WAITING dihitung per Sesi (karena antrian waiting adalah pool sesi)
     let wQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_sesi', id_sesi).eq('status', 'WAITING')
     if (tenantId) wQ = wQ.eq('tenant_id', tenantId)
     const { count: waiting } = await wQ
 
-    // Status lain dihitung per Ruang
     let aQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_ruang', id_ruang).in('status', ['ALLOCATED', 'CALLED'])
     if (tenantId) aQ = aQ.eq('tenant_id', tenantId)
     const { count: allocated } = await aQ
@@ -169,11 +159,7 @@ export function RuangDashboard() {
     const { count: deferred } = await dQ
     
     setCounters({ 
-      waiting: waiting || 0, 
-      allocated: allocated || 0, 
-      serving: serving || 0, 
-      completed: completed || 0, 
-      deferred: deferred || 0 
+      waiting: waiting || 0, allocated: allocated || 0, serving: serving || 0, completed: completed || 0, deferred: deferred || 0 
     })
   }
 
@@ -201,7 +187,7 @@ export function RuangDashboard() {
     setDeferredList(deferData || [])
   }
 
-  // ✅ LOGIKA ALOKASI: Mengambil peserta dari Sesi Aktif, memasukkan ke Ruang (Aset Tenant)
+  // ✅ PERBAIKAN UTAMA: Filter "Bukan Prioritas" yang lebih badak
   async function handleNextAllocated() {
     if (!selectedRuang) return
     setAllocating(true)
@@ -216,7 +202,6 @@ export function RuangDashboard() {
         .in('status', ['ALLOCATED', 'CALLED', 'SERVING'])
 
       if (tenantId) countQ = countQ.eq('tenant_id', tenantId)
-
       const { count: currentCount } = await countQ
 
       const slotsAvailable = (selectedRuang.kapasitas_tunggu || 5) - (currentCount || 0)
@@ -225,26 +210,26 @@ export function RuangDashboard() {
         return
       }
 
+      // ✅ PASTIKAN BOOLEAN MURNI
       const isPriorityRoom = selectedRuang.is_priority_room === true
 
-      // Cari peserta WAITING di SESI AKTIF
       let query = supabase
         .from('rekonsiliasi_peserta')
-        .select('id_peserta, is_priority, nomor_antrian')
-        .eq('id_sesi', selectedRuang.id_sesi) // Pakai sesi aktif
+        .select('id_peserta, is_priority, nomor_antrian, prefix')
+        .eq('id_sesi', selectedRuang.id_sesi)
         .eq('status', 'WAITING')
 
       if (tenantId) query = query.eq('tenant_id', tenantId)
 
-      // Filter Logika Prioritas vs Umum
+      // ✅ FILTER BADAK:
       if (!isPriorityRoom) {
-        // Ruang Reguler: HANYA ambil A (exclude P)
-        query = query.not('is_priority', 'is', true)
+        // Ruang Reguler: HANYA ambil A. 
+        // Syntax .or ini memastikan kita ambil yang False ATAU Null (mengabaikan True/P)
+        query = query.or('is_priority.eq.false,is_priority.is.null')
       }
       
-      // Urutan: Prioritas (P/true) selalu di atas, baru Umum (A/false)
       query = query
-        .order('is_priority', { ascending: false })
+        .order('is_priority', { ascending: false, nullsFirst: false }) // P (true) di atas, null/false di bawah
         .order('nomor_antrian', { ascending: true })
         .limit(slotsAvailable)
 
@@ -256,7 +241,6 @@ export function RuangDashboard() {
         return
       }
 
-      // Pindahkan peserta ke Ruang (Aset Tenant)
       const idsToAllocate = candidates.map(c => c.id_peserta)
       const { error: updateError } = await supabase
         .from('rekonsiliasi_peserta')
@@ -275,23 +259,13 @@ export function RuangDashboard() {
 
   async function handlePesertaMasuk(peserta: Peserta) {
     if (!selectedRuang) return
-    if (servingPeserta) { 
-      alert(`⚠️ Ruang sedang melayani ${formatNomor(servingPeserta.nomor_antrian, servingPeserta.prefix)}. Selesaikan terlebih dahulu.`)
-      return 
-    }
+    if (servingPeserta) { alert(`⚠️ Ruang sedang melayani ${formatNomor(servingPeserta.nomor_antrian, servingPeserta.prefix)}. Selesaikan terlebih dahulu.`); return }
     setProcessing(true)
     try {
-      const { error } = await supabase.rpc('rpc_peserta_masuk', { 
-        p_id_peserta: peserta.id_peserta, 
-        p_id_ruang: selectedRuang.id_ruang 
-      })
+      const { error } = await supabase.rpc('rpc_peserta_masuk', { p_id_peserta: peserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
       if (error) throw error
       refreshData()
-    } catch (err: any) { 
-      alert('Gagal: ' + (err.message || err)) 
-    } finally { 
-      setProcessing(false) 
-    }
+    } catch (err: any) { alert('Gagal: ' + (err.message || err)) } finally { setProcessing(false) }
   }
 
   async function handleBatalMasuk() {
@@ -299,34 +273,20 @@ export function RuangDashboard() {
     if (!confirm(`Batalkan masuk untuk ${formatNomor(servingPeserta.nomor_antrian, servingPeserta.prefix)}?`)) return
     setProcessing(true)
     try {
-      const { error } = await supabase.rpc('rpc_batal_masuk', { 
-        p_id_peserta: servingPeserta.id_peserta, 
-        p_id_ruang: selectedRuang.id_ruang 
-      })
+      const { error } = await supabase.rpc('rpc_batal_masuk', { p_id_peserta: servingPeserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
       if (error) throw error
       refreshData()
-    } catch (err: any) { 
-      alert('Gagal: ' + (err.message || err)) 
-    } finally { 
-      setProcessing(false) 
-    }
+    } catch (err: any) { alert('Gagal: ' + (err.message || err)) } finally { setProcessing(false) }
   }
 
   async function handleCall(peserta: Peserta) {
     if (!selectedRuang) return
     setProcessing(true)
     try {
-      const { error } = await supabase.rpc('rpc_call_peserta', { 
-        p_id_peserta: peserta.id_peserta, 
-        p_id_ruang: selectedRuang.id_ruang 
-      })
+      const { error } = await supabase.rpc('rpc_call_peserta', { p_id_peserta: peserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
       if (error) throw error
       refreshData()
-    } catch (err: any) { 
-      alert('Gagal: ' + (err.message || err)) 
-    } finally { 
-      setProcessing(false) 
-    }
+    } catch (err: any) { alert('Gagal: ' + (err.message || err)) } finally { setProcessing(false) }
   }
 
   async function handleDefer(peserta: Peserta) {
@@ -334,72 +294,43 @@ export function RuangDashboard() {
     if (!confirm(`Tunda peserta ${formatNomor(peserta.nomor_antrian, peserta.prefix)}?`)) return
     setProcessing(true)
     try {
-      const { error } = await supabase.rpc('rpc_defer_peserta', { 
-        p_id_peserta: peserta.id_peserta, 
-        p_id_ruang: selectedRuang.id_ruang 
-      })
+      const { error } = await supabase.rpc('rpc_defer_peserta', { p_id_peserta: peserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
       if (error) throw error
       refreshData()
-    } catch (err: any) { 
-      alert('Gagal: ' + (err.message || err)) 
-    } finally { 
-      setProcessing(false) 
-    }
+    } catch (err: any) { alert('Gagal: ' + (err.message || err)) } finally { setProcessing(false) }
   }
 
   async function handleReturnDeferred(peserta: Peserta) {
     if (!selectedRuang) return
     setProcessing(true)
     try {
-      const { error } = await supabase.rpc('rpc_return_deferred', { 
-        p_id_peserta: peserta.id_peserta, 
-        p_id_ruang: selectedRuang.id_ruang 
-      })
+      const { error } = await supabase.rpc('rpc_return_deferred', { p_id_peserta: peserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
       if (error) throw error
       refreshData()
-    } catch (err: any) { 
-      alert('Gagal: ' + (err.message || err)) 
-    } finally { 
-      setProcessing(false) 
-    }
+    } catch (err: any) { alert('Gagal: ' + (err.message || err)) } finally { setProcessing(false) }
   }
 
   async function handleSelesai() {
     if (!selectedRuang || !servingPeserta) return
     setProcessing(true)
     try {
-      const { error } = await supabase.rpc('rpc_peserta_selesai', { 
-        p_id_peserta: servingPeserta.id_peserta, 
-        p_id_ruang: selectedRuang.id_ruang 
-      })
+      const { error } = await supabase.rpc('rpc_peserta_selesai', { p_id_peserta: servingPeserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
       if (error) throw error
       await supabase.from('rekonsiliasi_ruang').update({ status: 'READY' }).eq('id_ruang', selectedRuang.id_ruang)
       refreshData()
-    } catch (err: any) { 
-      alert('Gagal: ' + (err.message || err)) 
-    } finally { 
-      setProcessing(false) 
-    }
+    } catch (err: any) { alert('Gagal: ' + (err.message || err)) } finally { setProcessing(false) }
   }
 
   async function handleRoomStatus(newStatus: string) {
     if (!selectedRuang) return
     if (!confirm(`Ubah status ruang menjadi ${newStatus}?`)) return
-    
     setProcessing(true)
     try {
-      const { error } = await supabase.rpc('rpc_update_ruang_status', {
-        p_id_ruang: selectedRuang.id_ruang,
-        p_new_status: newStatus
-      })
+      const { error } = await supabase.rpc('rpc_update_ruang_status', { p_id_ruang: selectedRuang.id_ruang, p_new_status: newStatus })
       if (error) throw error
       setSelectedRuang({ ...selectedRuang, status: newStatus })
       refreshData()
-    } catch (err: any) {
-      alert('Gagal: ' + (err.message || err))
-    } finally {
-      setProcessing(false)
-    }
+    } catch (err: any) { alert('Gagal: ' + (err.message || err)) } finally { setProcessing(false) }
   }
 
   function refreshData() {
@@ -409,10 +340,7 @@ export function RuangDashboard() {
     }
   }
 
-  async function handleLogout() { 
-    await signOut()
-    navigate('/') 
-  }
+  async function handleLogout() { await signOut(); navigate('/') }
   
   const formatNomor = (nomor: number, prefix?: string) => {
     const p = prefix || 'A'
@@ -471,9 +399,7 @@ export function RuangDashboard() {
                     {selectedRuang.nama_ruang}
                     {selectedRuang.is_priority_room && <span className="ml-2 text-sm bg-yellow-100 text-yellow-800 px-2 py-1 rounded-full">⭐ PRIORITAS</span>}
                   </h3>
-                  <p className="text-sm text-gray-500">
-                    {selectedRuang.romo_nama} • Kapasitas Batch: {selectedRuang.kapasitas_tunggu}
-                  </p>
+                  <p className="text-sm text-gray-500">{selectedRuang.romo_nama} • Kapasitas Batch: {selectedRuang.kapasitas_tunggu}</p>
                 </div>
                 <span className={`px-3 py-1 rounded-full text-sm font-bold transition-colors ${
                   selectedRuang.status === 'READY' ? 'bg-green-100 text-green-800' : 
@@ -484,30 +410,19 @@ export function RuangDashboard() {
                 </span>
               </div>
 
-              {/* SERVING */}
               <div>
                 <h4 className="text-sm font-semibold text-gray-500 uppercase mb-2 tracking-wide">Sedang Dilayani</h4>
                 {servingPeserta ? (
-                  <div className="bg-green-50 border-2 border-green-200 rounded-xl p-6 text-center relative animate-in fade-in zoom-in duration-300">
-                    <button 
-                      onClick={handleBatalMasuk}
-                      disabled={processing}
-                      className="absolute top-3 right-3 text-xs bg-white border border-gray-300 text-gray-600 hover:bg-gray-100 hover:text-red-600 px-2 py-1 rounded shadow-sm transition-all"
-                      title="Kembalikan ke daftar menunggu"
-                    >
-                      ↩ Batal
-                    </button>
-                    <p className="text-6xl font-extrabold text-green-700 mb-6">
-                      {formatNomor(servingPeserta.nomor_antrian, servingPeserta.prefix)}
-                    </p>
-                    <button onClick={handleSelesai} disabled={processing} className="w-full bg-green-600 hover:bg-green-700 disabled:bg-gray-300 text-white font-bold text-lg py-3 rounded-lg shadow-sm transition-all active:scale-[0.98]">✓ SELESAI</button>
+                  <div className="bg-green-50 border-2 border-green-200 rounded-xl p-6 text-center relative">
+                    <button onClick={handleBatalMasuk} disabled={processing} className="absolute top-3 right-3 text-xs bg-white border border-gray-300 text-gray-600 hover:bg-gray-100 hover:text-red-600 px-2 py-1 rounded shadow-sm">↩ Batal</button>
+                    <p className="text-6xl font-extrabold text-green-700 mb-6">{formatNomor(servingPeserta.nomor_antrian, servingPeserta.prefix)}</p>
+                    <button onClick={handleSelesai} disabled={processing} className="w-full bg-green-600 hover:bg-green-700 disabled:bg-gray-300 text-white font-bold text-lg py-3 rounded-lg">✓ SELESAI</button>
                   </div>
                 ) : (
                   <div className="bg-gray-50 border-2 border-dashed border-gray-200 rounded-xl p-8 text-center text-gray-400">Belum ada peserta yang dilayani.</div>
                 )}
               </div>
 
-              {/* ALLOCATED / CALLED */}
               <div>
                 <div className="flex justify-between items-center mb-3">
                   <h4 className="text-sm font-semibold text-gray-500 uppercase tracking-wide">Menunggu di Depan</h4>
@@ -517,22 +432,20 @@ export function RuangDashboard() {
                   <div className="w-full overflow-x-auto pb-4">
                     <div className="min-w-[600px] space-y-3">
                       {allocatedList.map((p) => (
-                        <div key={p.id_peserta} className="flex items-center justify-between bg-white border border-gray-200 rounded-xl p-3 shadow-sm hover:shadow-md transition-all">
+                        <div key={p.id_peserta} className="flex items-center justify-between bg-white border border-gray-200 rounded-xl p-3 shadow-sm">
                           <div className="flex items-center gap-3 flex-1">
                             <span className={`px-3 py-1 text-xs font-bold rounded-full ${p.status === 'CALLED' ? 'bg-yellow-100 text-yellow-800' : 'bg-blue-100 text-blue-800'}`}>
                               {p.status === 'CALLED' ? 'DIPANGGIL' : 'MENUNGGU'}
                             </span>
-                            <span className="text-2xl font-extrabold text-gray-900">
-                              {formatNomor(p.nomor_antrian, p.prefix)}
-                            </span>
+                            <span className="text-2xl font-extrabold text-gray-900">{formatNomor(p.nomor_antrian, p.prefix)}</span>
                             {p.is_priority && <span className="text-xs bg-yellow-100 text-yellow-800 px-2 py-1 rounded-full">⭐ P</span>}
                           </div>
                           <div className="flex gap-2">
-                            <button onClick={() => handlePesertaMasuk(p)} disabled={processing || !!servingPeserta} className="px-4 py-2 bg-green-600 hover:bg-green-700 disabled:bg-gray-200 disabled:text-gray-400 text-white font-bold rounded-lg text-sm transition-all active:scale-95">MASUK</button>
+                            <button onClick={() => handlePesertaMasuk(p)} disabled={processing || !!servingPeserta} className="px-4 py-2 bg-green-600 hover:bg-green-700 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm">MASUK</button>
                             {p.status === 'ALLOCATED' && (
-                              <button onClick={() => handleCall(p)} disabled={processing} className="px-3 py-2 bg-yellow-500 hover:bg-yellow-600 disabled:bg-gray-200 disabled:text-gray-400 text-white font-bold rounded-lg text-sm transition-all active:scale-95">PANGGIL</button>
+                              <button onClick={() => handleCall(p)} disabled={processing} className="px-3 py-2 bg-yellow-500 hover:bg-yellow-600 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm">PANGGIL</button>
                             )}
-                            <button onClick={() => handleDefer(p)} disabled={processing} className="px-3 py-2 bg-red-500 hover:bg-red-600 disabled:bg-gray-200 disabled:text-gray-400 text-white font-bold rounded-lg text-sm transition-all active:scale-95">TUNDA</button>
+                            <button onClick={() => handleDefer(p)} disabled={processing} className="px-3 py-2 bg-red-500 hover:bg-red-600 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm">TUNDA</button>
                           </div>
                         </div>
                       ))}
@@ -544,15 +457,12 @@ export function RuangDashboard() {
                 <button 
                   onClick={handleNextAllocated} 
                   disabled={allocating || (selectedRuang.status !== 'READY' && selectedRuang.status !== 'SERVING') || (counters.waiting === 0 && counters.deferred === 0)} 
-                  className="w-full mt-4 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-200 disabled:text-gray-400 text-white font-bold text-lg py-4 rounded-xl shadow-md transition-all active:scale-[0.98] flex items-center justify-center gap-2"
+                  className="w-full mt-4 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-200 text-white font-bold text-lg py-4 rounded-xl flex items-center justify-center gap-2"
                 >
-                  {allocating ? (
-                    <><span className="animate-spin h-5 w-5 border-2 border-white border-t-transparent rounded-full"></span> MENGALOKASIKAN...</>
-                  ) : '➕ NEXT ALLOCATED (BATCH)'}
+                  {allocating ? <><span className="animate-spin h-5 w-5 border-2 border-white border-t-transparent rounded-full"></span> MENGALOKASIKAN...</> : '➕ NEXT ALLOCATED (BATCH)'}
                 </button>
               </div>
 
-              {/* DEFERRED */}
               <div>
                 <div className="flex justify-between items-center mb-3">
                   <h4 className="text-sm font-semibold text-gray-500 uppercase tracking-wide">Ditunda (Menunggu Kembali)</h4>
@@ -561,14 +471,12 @@ export function RuangDashboard() {
                 {deferredList.length > 0 ? (
                   <div className="space-y-2">
                     {deferredList.map((p) => (
-                      <div key={p.id_peserta} className="flex items-center justify-between bg-yellow-50 border border-yellow-200 rounded-lg p-3 transition-all hover:bg-yellow-100">
+                      <div key={p.id_peserta} className="flex items-center justify-between bg-yellow-50 border border-yellow-200 rounded-lg p-3">
                         <div className="flex items-center gap-3">
-                          <span className="text-xl font-bold text-yellow-800">
-                            {formatNomor(p.nomor_antrian, p.prefix)}
-                          </span>
-                          {p.deferred_ready && <span className="text-xs bg-green-100 text-green-800 px-2 py-1 rounded-full font-bold flex items-center gap-1">✓ SIAP</span>}
+                          <span className="text-xl font-bold text-yellow-800">{formatNomor(p.nomor_antrian, p.prefix)}</span>
+                          {p.deferred_ready && <span className="text-xs bg-green-100 text-green-800 px-2 py-1 rounded-full font-bold">✓ SIAP</span>}
                         </div>
-                        <button onClick={() => handleReturnDeferred(p)} disabled={p.deferred_ready || processing} className="px-4 py-2 bg-green-600 hover:bg-green-700 disabled:bg-gray-200 disabled:text-gray-400 text-white font-bold rounded-lg text-sm transition-all active:scale-95">
+                        <button onClick={() => handleReturnDeferred(p)} disabled={p.deferred_ready || processing} className="px-4 py-2 bg-green-600 hover:bg-green-700 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm">
                           {p.deferred_ready ? 'SUDAH SIAP' : 'PANGGIL KEMBALI'}
                         </button>
                       </div>
@@ -579,34 +487,14 @@ export function RuangDashboard() {
                 )}
               </div>
 
-              {/* KONTROL STATUS RUANG (MANUAL) */}
               <div className="border-t pt-4 mt-6">
                 <p className="text-xs text-gray-500 uppercase font-bold mb-3">Kontrol Manual Ruang</p>
                 <div className="grid grid-cols-2 gap-3">
-                  <button 
-                    onClick={() => handleRoomStatus('PAUSE')}
-                    disabled={processing || selectedRuang.status === 'PAUSE'}
-                    className="bg-yellow-500 hover:bg-yellow-600 disabled:bg-gray-200 disabled:text-gray-400 text-white font-semibold py-2 rounded-lg transition text-sm"
-                  >
-                    ⏸ PAUSE (Istirahat)
-                  </button>
-                  <button 
-                    onClick={() => handleRoomStatus('READY')}
-                    disabled={processing || selectedRuang.status === 'READY'}
-                    className="bg-green-600 hover:bg-green-700 disabled:bg-gray-200 disabled:text-gray-400 text-white font-semibold py-2 rounded-lg transition text-sm"
-                  >
-                    ▶ AKTIF (READY)
-                  </button>
-                  <button 
-                    onClick={() => handleRoomStatus('OFFLINE')}
-                    disabled={processing || selectedRuang.status === 'OFFLINE'}
-                    className="col-span-2 bg-gray-500 hover:bg-gray-600 disabled:bg-gray-200 disabled:text-gray-400 text-white font-semibold py-2 rounded-lg transition text-sm"
-                  >
-                    ⏹ NONAKTIFKAN RUANG (OFFLINE)
-                  </button>
+                  <button onClick={() => handleRoomStatus('PAUSE')} disabled={processing || selectedRuang.status === 'PAUSE'} className="bg-yellow-500 hover:bg-yellow-600 disabled:bg-gray-200 text-white font-semibold py-2 rounded-lg text-sm">⏸ PAUSE</button>
+                  <button onClick={() => handleRoomStatus('READY')} disabled={processing || selectedRuang.status === 'READY'} className="bg-green-600 hover:bg-green-700 disabled:bg-gray-200 text-white font-semibold py-2 rounded-lg text-sm">▶ AKTIF (READY)</button>
+                  <button onClick={() => handleRoomStatus('OFFLINE')} disabled={processing || selectedRuang.status === 'OFFLINE'} className="col-span-2 bg-gray-500 hover:bg-gray-600 disabled:bg-gray-200 text-white font-semibold py-2 rounded-lg text-sm">⏹ NONAKTIFKAN RUANG</button>
                 </div>
               </div>
-
             </div>
           </>
         )}
@@ -618,7 +506,7 @@ export function RuangDashboard() {
 function CounterCard({ label, value, color }: { label: string, value: number, color: string }) {
   const colors: any = { gray: 'bg-gray-100 text-gray-800', blue: 'bg-blue-100 text-blue-800', green: 'bg-green-100 text-green-800', yellow: 'bg-yellow-100 text-yellow-800', indigo: 'bg-indigo-100 text-indigo-800' }
   return (
-    <div className={`p-4 rounded-xl ${colors[color]} text-center shadow-sm transition-all hover:shadow-md`}>
+    <div className={`p-4 rounded-xl ${colors[color]} text-center shadow-sm`}>
       <p className="text-xs font-bold uppercase tracking-wide opacity-75">{label}</p>
       <p className="text-3xl font-extrabold mt-1">{value}</p>
     </div>
