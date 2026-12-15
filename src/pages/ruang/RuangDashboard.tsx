@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef } from 'react'
+ import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
 import { useNavigate } from 'react-router-dom'
@@ -13,14 +13,13 @@ interface Ruang {
   sesi_nama: string
   nama_paroki: string
   kapasitas_tunggu: number
-  is_priority_room: boolean // ✅ GANTI dari tipe_ruang
 }
 
 interface Peserta {
   id_peserta: string
   nomor_antrian: number
-  prefix?: string
-  is_priority?: boolean
+  prefix?: string          // TAMBAHKAN INI
+  is_priority?: boolean    // TAMBAHKAN INI
   status: string
   waktu_deferred?: string
   deferred_ready?: boolean
@@ -44,6 +43,7 @@ export function RuangDashboard() {
   const [deferredList, setDeferredList] = useState<Peserta[]>([])
 
   const selectedRuangRef = useRef<Ruang | null>(null)
+
 
   useEffect(() => {
     selectedRuangRef.current = selectedRuang
@@ -86,18 +86,11 @@ export function RuangDashboard() {
 
   async function fetchRuang() {
     setLoading(true)
-    
-    // ✅ FIX: Handle Administrator (tenant_id null) & select is_priority_room
-    let query = supabase
+    const { data, error } = await supabase
       .from('rekonsiliasi_ruang')
-      .select(`id_ruang, nomor_ruang, nama_ruang, romo_nama, status, id_sesi, is_priority_room, rekonsiliasi_sesi!inner (sesi, kapasitas_tunggu, rekonsiliasi_pekan (nama_paroki))`)
+      .select(`id_ruang, nomor_ruang, nama_ruang, romo_nama, status, id_sesi, rekonsiliasi_sesi!inner (sesi, kapasitas_tunggu, rekonsiliasi_pekan (nama_paroki))`)
       .eq('rekonsiliasi_sesi.status', 'OPEN')
-
-    if (profile?.tenant_id) {
-      query = query.eq('tenant_id', profile.tenant_id)
-    }
-
-    const { data, error } = await query
+      .eq('tenant_id', profile?.tenant_id) // <--- KUNCI PENGAMAN TAMBAHKAN DI SINI
 
     if (!error && data) {
       const flattened = data.map((item: any) => ({
@@ -107,9 +100,8 @@ export function RuangDashboard() {
         romo_nama: item.romo_nama, 
         status: item.status, 
         id_sesi: item.id_sesi,
-        is_priority_room: item.is_priority_room || false, // ✅ DEFAULT false
         sesi_nama: item.rekonsiliasi_sesi?.sesi, 
-        nama_paroki: item.rekonsiliasi_pekan?.[0]?.nama_paroki || 'Paroki',
+        nama_paroki: item.rekonsiliasi_pekan?.[0]?.nama_paroki || 'Paroki', // Catatan: relasi pekan mungkin array tergantung setup, biarkan seperti ini jika sudah jalan
         kapasitas_tunggu: item.rekonsiliasi_sesi?.kapasitas_tunggu || 5
       }))
       setRuangList(flattened)
@@ -118,247 +110,129 @@ export function RuangDashboard() {
   }
 
   async function fetchCounters(id_sesi: string, id_ruang: string) {
-    // ✅ FIX: Handle Administrator (tenant_id null)
-    let baseQuery = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_sesi', id_sesi)
+    const tenantId = profile?.tenant_id // Ambil sekali untuk efisiensi
     
-    if (profile?.tenant_id) {
-      baseQuery = baseQuery.eq('tenant_id', profile.tenant_id)
-    }
-
-    const { count: waiting } = await baseQuery.eq('status', 'WAITING')
-
-    let ruangQuery = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_ruang', id_ruang)
-    if (profile?.tenant_id) {
-      ruangQuery = ruangQuery.eq('tenant_id', profile.tenant_id)
-    }
-
-    const { count: allocated } = await ruangQuery.clone().in('status', ['ALLOCATED', 'CALLED'])
-    const { count: serving } = await ruangQuery.clone().eq('status', 'SERVING')
-    const { count: completed } = await ruangQuery.clone().eq('status', 'COMPLETED')
-    const { count: deferred } = await ruangQuery.clone().eq('status', 'DEFERRED')
+    const { count: waiting } = await supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_sesi', id_sesi).eq('status', 'WAITING').eq('tenant_id', tenantId)
+    const { count: allocated } = await supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_ruang', id_ruang).in('status', ['ALLOCATED', 'CALLED']).eq('tenant_id', tenantId)
+    const { count: serving } = await supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_ruang', id_ruang).eq('status', 'SERVING').eq('tenant_id', tenantId)
+    const { count: completed } = await supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_ruang', id_ruang).eq('status', 'COMPLETED').eq('tenant_id', tenantId)
+    const { count: deferred } = await supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_ruang', id_ruang).eq('status', 'DEFERRED').eq('tenant_id', tenantId)
     
     setCounters({ 
-      waiting: waiting || 0, 
-      allocated: allocated || 0, 
-      serving: serving || 0, 
-      completed: completed || 0, 
-      deferred: deferred || 0 
+      waiting: waiting || 0, allocated: allocated || 0, serving: serving || 0, completed: completed || 0, deferred: deferred || 0 
     })
   }
 
-  async function fetchPesertaLists(id_ruang: string) {
-    // ✅ FIX: Handle Administrator (tenant_id null)
-    let baseQuery = supabase.from('rekonsiliasi_peserta').select('id_peserta, nomor_antrian, prefix, is_priority, status').eq('id_ruang', id_ruang)
-    
-    if (profile?.tenant_id) {
-      baseQuery = baseQuery.eq('tenant_id', profile.tenant_id)
-    }
+async function fetchPesertaLists(id_ruang: string) {
+  const tenantId = profile?.tenant_id
 
-    const { data: allocData } = await baseQuery
-      .in('status', ['ALLOCATED', 'CALLED'])
-      .order('is_priority', { ascending: false })
-      .order('nomor_antrian', { ascending: true })
+  // ALLOCATED - tambahkan prefix dan is_priority
+  const { data: allocData } = await supabase
+    .from('rekonsiliasi_peserta')
+    .select('id_peserta, nomor_antrian, prefix, is_priority, status')
+    .eq('id_ruang', id_ruang)
+    .in('status', ['ALLOCATED', 'CALLED'])
+    .eq('tenant_id', tenantId)
+    .order('is_priority', { ascending: false })  // P dulu
+    .order('nomor_antrian', { ascending: true })  // Lalu nomor
 
-    let serveQuery = supabase.from('rekonsiliasi_peserta').select('id_peserta, nomor_antrian, prefix, is_priority, status').eq('id_ruang', id_ruang).eq('status', 'SERVING').limit(1)
-    if (profile?.tenant_id) {
-      serveQuery = serveQuery.eq('tenant_id', profile.tenant_id)
-    }
-    const { data: serveData } = await serveQuery.maybeSingle()
+  // SERVING - tambahkan prefix dan is_priority  
+  const { data: serveData } = await supabase
+    .from('rekonsiliasi_peserta')
+    .select('id_peserta, nomor_antrian, prefix, is_priority, status')
+    .eq('id_ruang', id_ruang)
+    .eq('status', 'SERVING')
+    .eq('tenant_id', tenantId)
+    .limit(1)
+    .maybeSingle()
 
-    let deferQuery = supabase.from('rekonsiliasi_peserta').select('id_peserta, nomor_antrian, prefix, is_priority, status, waktu_deferred, deferred_ready').eq('id_ruang', id_ruang).eq('status', 'DEFERRED').order('waktu_deferred', { ascending: true })
-    if (profile?.tenant_id) {
-      deferQuery = deferQuery.eq('tenant_id', profile.tenant_id)
-    }
-    const { data: deferData } = await deferQuery
+  // DEFERRED - tambahkan prefix dan is_priority
+  const { data: deferData } = await supabase
+    .from('rekonsiliasi_peserta')
+    .select('id_peserta, nomor_antrian, prefix, is_priority, status, waktu_deferred, deferred_ready')
+    .eq('id_ruang', id_ruang)
+    .eq('status', 'DEFERRED')
+    .eq('tenant_id', tenantId)
+    .order('waktu_deferred', { ascending: true })
 
-    setAllocatedList(allocData || [])
-    setServingPeserta(serveData || null)
-    setDeferredList(deferData || [])
-  }
+  setAllocatedList(allocData || [])
+  setServingPeserta(serveData || null)
+  setDeferredList(deferData || [])
+}
 
-  // ✅ PERBAIKAN: Cek is_priority_room (boolean) bukan tipe_ruang (text)
   async function handleNextAllocated() {
     if (!selectedRuang) return
     setAllocating(true)
-    
     try {
-      // 1. Hitung sisa slot di ruang ini
-      let countQuery = supabase
-        .from('rekonsiliasi_peserta')
-        .select('*', { count: 'exact', head: true })
-        .eq('id_ruang', selectedRuang.id_ruang)
-        .in('status', ['ALLOCATED', 'CALLED', 'SERVING'])
-
-      if (profile?.tenant_id) {
-        countQuery = countQuery.eq('tenant_id', profile.tenant_id)
-      }
-
-      const { count: currentCount } = await countQuery
-
-      const slotsAvailable = (selectedRuang.kapasitas_tunggu || 5) - (currentCount || 0)
-      if (slotsAvailable <= 0) {
-        alert('Ruang sudah penuh! Selesaikan peserta yang ada terlebih dahulu.')
-        return
-      }
-
-      // 2. Cek apakah ruang ini Prioritas (is_priority_room = true)
-      const isPriorityRoom = selectedRuang.is_priority_room === true
-
-      // 3. Siapkan Query untuk mencari calon peserta
-      let query = supabase
-        .from('rekonsiliasi_peserta')
-        .select('id_peserta, is_priority, nomor_antrian')
-        .eq('id_sesi', selectedRuang.id_sesi)
-        .eq('status', 'WAITING')
-
-      if (profile?.tenant_id) {
-        query = query.eq('tenant_id', profile.tenant_id)
-      }
-
-      // ✅ FILTER PENTING:
-      if (!isPriorityRoom) {
-        // Ruang Reguler: HANYA ambil A (exclude P)
-        query = query.not('is_priority', 'is', true)
-      }
-      
-      // ✅ URUTAN: Prioritas (P/true) selalu di atas, baru Umum (A/false)
-      query = query
-        .order('is_priority', { ascending: false })
-        .order('nomor_antrian', { ascending: true })
-        .limit(slotsAvailable)
-
-      const { data: candidates, error: fetchError } = await query
-      if (fetchError) throw fetchError
-
-      if (!candidates || candidates.length === 0) {
-        alert(isPriorityRoom ? 'Tidak ada antrian tersisa.' : 'Tidak ada antrian Umum (A) tersisa untuk ruang ini.')
-        return
-      }
-
-      // 4. Update status peserta yang terpilih menjadi ALLOCATED
-      const idsToAllocate = candidates.map(c => c.id_peserta)
-      const { error: updateError } = await supabase
-        .from('rekonsiliasi_peserta')
-        .update({ status: 'ALLOCATED', id_ruang: selectedRuang.id_ruang })
-        .in('id_peserta', idsToAllocate)
-
-      if (updateError) throw updateError
-
-      refreshData()
-    } catch (err: any) { 
-      alert('Gagal alokasi: ' + (err.message || err)) 
-    } finally { 
-      setAllocating(false) 
-    }
+      const { data, error } = await supabase.rpc('rpc_allocate_batch', { p_id_ruang: selectedRuang.id_ruang, p_batch_size: selectedRuang.kapasitas_tunggu })
+      if (error) throw error
+      if (data.success) refreshData()
+      else alert(data.message)
+    } catch (err: any) { alert('Gagal alokasi: ' + (err.message || err)) } finally { setAllocating(false) }
   }
 
   async function handlePesertaMasuk(peserta: Peserta) {
     if (!selectedRuang) return
-    if (servingPeserta) { 
-      alert(`⚠️ Ruang sedang melayani ${formatNomor(servingPeserta.nomor_antrian, servingPeserta.prefix)}. Selesaikan terlebih dahulu.`)
-      return 
-    }
+    if (servingPeserta) { alert(`⚠️ Ruang sedang melayani ${formatNomor(servingPeserta.nomor_antrian)}. Selesaikan terlebih dahulu.`); return }
     setProcessing(true)
     try {
-      const { error } = await supabase.rpc('rpc_peserta_masuk', { 
-        p_id_peserta: peserta.id_peserta, 
-        p_id_ruang: selectedRuang.id_ruang 
-      })
+      const { error } = await supabase.rpc('rpc_peserta_masuk', { p_id_peserta: peserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
       if (error) throw error
       refreshData()
-    } catch (err: any) { 
-      alert('Gagal: ' + (err.message || err)) 
-    } finally { 
-      setProcessing(false) 
-    }
+    } catch (err: any) { alert('Gagal: ' + (err.message || err)) } finally { setProcessing(false) }
   }
 
   async function handleBatalMasuk() {
     if (!selectedRuang || !servingPeserta) return
-    if (!confirm(`Batalkan masuk untuk ${formatNomor(servingPeserta.nomor_antrian, servingPeserta.prefix)}?`)) return
+    if (!confirm(`Batalkan masuk untuk ${formatNomor(servingPeserta.nomor_antrian)}?`)) return
     setProcessing(true)
     try {
-      const { error } = await supabase.rpc('rpc_batal_masuk', { 
-        p_id_peserta: servingPeserta.id_peserta, 
-        p_id_ruang: selectedRuang.id_ruang 
-      })
+      const { error } = await supabase.rpc('rpc_batal_masuk', { p_id_peserta: servingPeserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
       if (error) throw error
       refreshData()
-    } catch (err: any) { 
-      alert('Gagal: ' + (err.message || err)) 
-    } finally { 
-      setProcessing(false) 
-    }
+    } catch (err: any) { alert('Gagal: ' + (err.message || err)) } finally { setProcessing(false) }
   }
 
   async function handleCall(peserta: Peserta) {
     if (!selectedRuang) return
     setProcessing(true)
     try {
-      const { error } = await supabase.rpc('rpc_call_peserta', { 
-        p_id_peserta: peserta.id_peserta, 
-        p_id_ruang: selectedRuang.id_ruang 
-      })
+      const { error } = await supabase.rpc('rpc_call_peserta', { p_id_peserta: peserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
       if (error) throw error
       refreshData()
-    } catch (err: any) { 
-      alert('Gagal: ' + (err.message || err)) 
-    } finally { 
-      setProcessing(false) 
-    }
+    } catch (err: any) { alert('Gagal: ' + (err.message || err)) } finally { setProcessing(false) }
   }
 
   async function handleDefer(peserta: Peserta) {
     if (!selectedRuang) return
-    if (!confirm(`Tunda peserta ${formatNomor(peserta.nomor_antrian, peserta.prefix)}?`)) return
+    if (!confirm(`Tunda peserta ${formatNomor(peserta.nomor_antrian)}?`)) return
     setProcessing(true)
     try {
-      const { error } = await supabase.rpc('rpc_defer_peserta', { 
-        p_id_peserta: peserta.id_peserta, 
-        p_id_ruang: selectedRuang.id_ruang 
-      })
+      const { error } = await supabase.rpc('rpc_defer_peserta', { p_id_peserta: peserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
       if (error) throw error
       refreshData()
-    } catch (err: any) { 
-      alert('Gagal: ' + (err.message || err)) 
-    } finally { 
-      setProcessing(false) 
-    }
+    } catch (err: any) { alert('Gagal: ' + (err.message || err)) } finally { setProcessing(false) }
   }
 
   async function handleReturnDeferred(peserta: Peserta) {
     if (!selectedRuang) return
     setProcessing(true)
     try {
-      const { error } = await supabase.rpc('rpc_return_deferred', { 
-        p_id_peserta: peserta.id_peserta, 
-        p_id_ruang: selectedRuang.id_ruang 
-      })
+      const { error } = await supabase.rpc('rpc_return_deferred', { p_id_peserta: peserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
       if (error) throw error
       refreshData()
-    } catch (err: any) { 
-      alert('Gagal: ' + (err.message || err)) 
-    } finally { 
-      setProcessing(false) 
-    }
+    } catch (err: any) { alert('Gagal: ' + (err.message || err)) } finally { setProcessing(false) }
   }
 
   async function handleSelesai() {
     if (!selectedRuang || !servingPeserta) return
     setProcessing(true)
     try {
-      const { error } = await supabase.rpc('rpc_peserta_selesai', { 
-        p_id_peserta: servingPeserta.id_peserta, 
-        p_id_ruang: selectedRuang.id_ruang 
-      })
+      const { error } = await supabase.rpc('rpc_peserta_selesai', { p_id_peserta: servingPeserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
       if (error) throw error
       await supabase.from('rekonsiliasi_ruang').update({ status: 'READY' }).eq('id_ruang', selectedRuang.id_ruang)
       refreshData()
-    } catch (err: any) { 
-      alert('Gagal: ' + (err.message || err)) 
-    } finally { 
-      setProcessing(false) 
-    }
+    } catch (err: any) { alert('Gagal: ' + (err.message || err)) } finally { setProcessing(false) }
   }
 
   async function handleRoomStatus(newStatus: string) {
@@ -393,10 +267,11 @@ export function RuangDashboard() {
     navigate('/') 
   }
   
-  const formatNomor = (nomor: number, prefix?: string) => {
-    const p = prefix || 'A'
-    return `${p}-${nomor.toString().padStart(3, '0')}`
-  }
+// GANTI MENJADI INI (Kode Baru)
+const formatNomor = (nomor: number, prefix?: string) => {
+  const p = prefix || 'A'
+  return `${p}-${nomor.toString().padStart(3, '0')}`
+}
 
   if (loading) return <div className="min-h-screen flex items-center justify-center text-indigo-600 font-medium">Memuat data ruang...</div>
 
@@ -420,9 +295,7 @@ export function RuangDashboard() {
           >
             <option value="">-- Pilih Ruang --</option>
             {ruangList.map((r) => (
-              <option key={r.id_ruang} value={r.id_ruang}>
-                Ruang {r.nomor_ruang} ({r.nama_ruang}) - {r.nama_paroki} | {r.sesi_nama} | {r.is_priority_room ? '⭐ PRIORITAS' : 'REGULER'} | {r.status}
-              </option>
+              <option key={r.id_ruang} value={r.id_ruang}>Ruang {r.nomor_ruang} ({r.nama_ruang}) - {r.nama_paroki} | {r.sesi_nama} | {r.status}</option>
             ))}
           </select>
         </div>
@@ -440,13 +313,8 @@ export function RuangDashboard() {
             <div className="bg-white p-6 rounded-xl shadow-md border border-gray-200 space-y-6">
               <div className="flex justify-between items-center border-b border-gray-100 pb-4">
                 <div>
-                  <h3 className="text-xl font-bold text-gray-900">
-                    {selectedRuang.nama_ruang}
-                    {selectedRuang.is_priority_room && <span className="ml-2 text-sm bg-yellow-100 text-yellow-800 px-2 py-1 rounded-full">⭐ PRIORITAS</span>}
-                  </h3>
-                  <p className="text-sm text-gray-500">
-                    {selectedRuang.romo_nama} • Kapasitas Batch: {selectedRuang.kapasitas_tunggu}
-                  </p>
+                  <h3 className="text-xl font-bold text-gray-900">{selectedRuang.nama_ruang}</h3>
+                  <p className="text-sm text-gray-500">{selectedRuang.romo_nama} • Kapasitas Batch: {selectedRuang.kapasitas_tunggu}</p>
                 </div>
                 <span className={`px-3 py-1 rounded-full text-sm font-bold transition-colors ${
                   selectedRuang.status === 'READY' ? 'bg-green-100 text-green-800' : 
@@ -471,8 +339,8 @@ export function RuangDashboard() {
                       ↩ Batal
                     </button>
                     <p className="text-6xl font-extrabold text-green-700 mb-6">
-                      {formatNomor(servingPeserta.nomor_antrian, servingPeserta.prefix)}
-                    </p>
+					{formatNomor(servingPeserta.nomor_antrian, servingPeserta.prefix)}
+					</p>
                     <button onClick={handleSelesai} disabled={processing} className="w-full bg-green-600 hover:bg-green-700 disabled:bg-gray-300 text-white font-bold text-lg py-3 rounded-lg shadow-sm transition-all active:scale-[0.98]">✓ SELESAI</button>
                   </div>
                 ) : (
@@ -487,30 +355,29 @@ export function RuangDashboard() {
                   <span className="text-xs font-medium bg-gray-100 text-gray-600 px-2 py-1 rounded-full">{allocatedList.length} orang</span>
                 </div>
                 {allocatedList.length > 0 ? (
-                  <div className="w-full overflow-x-auto pb-4">
-                    <div className="min-w-[600px] space-y-3">
-                      {allocatedList.map((p) => (
-                        <div key={p.id_peserta} className="flex items-center justify-between bg-white border border-gray-200 rounded-xl p-3 shadow-sm hover:shadow-md transition-all">
-                          <div className="flex items-center gap-3 flex-1">
-                            <span className={`px-3 py-1 text-xs font-bold rounded-full ${p.status === 'CALLED' ? 'bg-yellow-100 text-yellow-800' : 'bg-blue-100 text-blue-800'}`}>
-                              {p.status === 'CALLED' ? 'DIPANGGIL' : 'MENUNGGU'}
-                            </span>
-                            <span className="text-2xl font-extrabold text-gray-900">
-                              {formatNomor(p.nomor_antrian, p.prefix)}
-                            </span>
-                            {p.is_priority && <span className="text-xs bg-yellow-100 text-yellow-800 px-2 py-1 rounded-full">⭐ P</span>}
-                          </div>
-                          <div className="flex gap-2">
-                            <button onClick={() => handlePesertaMasuk(p)} disabled={processing || !!servingPeserta} className="px-4 py-2 bg-green-600 hover:bg-green-700 disabled:bg-gray-200 disabled:text-gray-400 text-white font-bold rounded-lg text-sm transition-all active:scale-95">MASUK</button>
-                            {p.status === 'ALLOCATED' && (
-                              <button onClick={() => handleCall(p)} disabled={processing} className="px-3 py-2 bg-yellow-500 hover:bg-yellow-600 disabled:bg-gray-200 disabled:text-gray-400 text-white font-bold rounded-lg text-sm transition-all active:scale-95">PANGGIL</button>
-                            )}
-                            <button onClick={() => handleDefer(p)} disabled={processing} className="px-3 py-2 bg-red-500 hover:bg-red-600 disabled:bg-gray-200 disabled:text-gray-400 text-white font-bold rounded-lg text-sm transition-all active:scale-95">TUNDA</button>
-                          </div>
+				<div className="w-full overflow-x-auto pb-4">
+                  <div className="min-w-[600px] space-y-3">
+                    {allocatedList.map((p) => (
+                      <div key={p.id_peserta} className="flex items-center justify-between bg-white border border-gray-200 rounded-xl p-3 shadow-sm hover:shadow-md transition-all">
+                        <div className="flex items-center gap-3 flex-1">
+                          <span className={`px-3 py-1 text-xs font-bold rounded-full ${p.status === 'CALLED' ? 'bg-yellow-100 text-yellow-800' : 'bg-blue-100 text-blue-800'}`}>
+                            {p.status === 'CALLED' ? 'DIPANGGIL' : 'MENUNGGU'}
+                          </span>
+                          <span className="text-2xl font-extrabold text-gray-900">
+							{formatNomor(p.nomor_antrian, p.prefix)}
+						  </span>
                         </div>
-                      ))}
-                    </div>
+                        <div className="flex gap-2">
+                          <button onClick={() => handlePesertaMasuk(p)} disabled={processing || !!servingPeserta} className="px-4 py-2 bg-green-600 hover:bg-green-700 disabled:bg-gray-200 disabled:text-gray-400 text-white font-bold rounded-lg text-sm transition-all active:scale-95">MASUK</button>
+                          {p.status === 'ALLOCATED' && (
+                            <button onClick={() => handleCall(p)} disabled={processing} className="px-3 py-2 bg-yellow-500 hover:bg-yellow-600 disabled:bg-gray-200 disabled:text-gray-400 text-white font-bold rounded-lg text-sm transition-all active:scale-95">PANGGIL</button>
+                          )}
+                          <button onClick={() => handleDefer(p)} disabled={processing} className="px-3 py-2 bg-red-500 hover:bg-red-600 disabled:bg-gray-200 disabled:text-gray-400 text-white font-bold rounded-lg text-sm transition-all active:scale-95">TUNDA</button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
+				</div>
                 ) : (
                   <div className="bg-gray-50 border-2 border-dashed border-gray-200 rounded-xl p-8 text-center text-gray-400 mb-4">Belum ada peserta dialokasikan.</div>
                 )}
@@ -528,7 +395,7 @@ export function RuangDashboard() {
               {/* DEFERRED */}
               <div>
                 <div className="flex justify-between items-center mb-3">
-                  <h4 className="text-sm font-semibold text-gray-500 uppercase tracking-wide">Ditunda (Menunggu Kembali)</h4>
+				  <h4 className="text-sm font-semibold text-gray-500 uppercase tracking-wide">Ditunda (Menunggu Kembali)</h4>
                   <span className="text-xs font-medium bg-gray-100 text-gray-600 px-2 py-1 rounded-full">{deferredList.length} orang</span>
                 </div>
                 {deferredList.length > 0 ? (
@@ -537,8 +404,8 @@ export function RuangDashboard() {
                       <div key={p.id_peserta} className="flex items-center justify-between bg-yellow-50 border border-yellow-200 rounded-lg p-3 transition-all hover:bg-yellow-100">
                         <div className="flex items-center gap-3">
                           <span className="text-xl font-bold text-yellow-800">
-                            {formatNomor(p.nomor_antrian, p.prefix)}
-                          </span>
+							{formatNomor(p.nomor_antrian, p.prefix)}
+						  </span>
                           {p.deferred_ready && <span className="text-xs bg-green-100 text-green-800 px-2 py-1 rounded-full font-bold flex items-center gap-1">✓ SIAP</span>}
                         </div>
                         <button onClick={() => handleReturnDeferred(p)} disabled={p.deferred_ready || processing} className="px-4 py-2 bg-green-600 hover:bg-green-700 disabled:bg-gray-200 disabled:text-gray-400 text-white font-bold rounded-lg text-sm transition-all active:scale-95">
