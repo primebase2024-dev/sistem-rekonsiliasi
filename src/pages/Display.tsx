@@ -31,6 +31,20 @@ export function Display() {
   const [currentTime, setCurrentTime] = useState(new Date())
   const [errorMessage, setErrorMessage] = useState('')
 
+  // ✅ STATE INTERAKTIF (persisten via localStorage)
+  const [showHeader, setShowHeader] = useState<boolean>(() => {
+    const saved = localStorage.getItem('display_show_header')
+    return saved !== 'false' // default true
+  })
+  const [showTunda, setShowTunda] = useState<boolean>(() => {
+    const saved = localStorage.getItem('display_show_tunda')
+    return saved !== 'false' // default true
+  })
+
+  // Simpan ke localStorage saat berubah
+  useEffect(() => { localStorage.setItem('display_show_header', String(showHeader)) }, [showHeader])
+  useEffect(() => { localStorage.setItem('display_show_tunda', String(showTunda)) }, [showTunda])
+
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 1000)
     return () => clearInterval(timer)
@@ -38,15 +52,12 @@ export function Display() {
 
   useEffect(() => {
     fetchData() 
-    const intervalId = setInterval(() => {
-      fetchData()
-    }, 2000)
+    const intervalId = setInterval(() => { fetchData() }, 2000)
     return () => clearInterval(intervalId)
   }, [])
 
   async function fetchData() {
     setErrorMessage('')
-
     const currentTenantId = profile?.tenant_id || searchParams.get('tenant_id')
 
     if (!currentTenantId) {
@@ -56,30 +67,16 @@ export function Display() {
 
     const { data: sesiData, error } = await supabase
       .from('rekonsiliasi_sesi')
-      .select(`
-        id_sesi, 
-        hari, 
-        tanggal, 
-        jam_mulai, 
-        jam_selesai, 
-        sesi,
-        tenant_id,
-        rekonsiliasi_pekan(nama_pekan)
-      `)
+      .select(`id_sesi, hari, tanggal, jam_mulai, jam_selesai, sesi, tenant_id, rekonsiliasi_pekan(nama_pekan)`)
       .eq('status', 'OPEN')
       .eq('tenant_id', currentTenantId)
       .order('tanggal', { ascending: true })
 
-    if (error) {
-      console.error("Error fetching sesi:", error)
-      return
-    }
+    if (error) { console.error("Error fetching sesi:", error); return }
 
     if (sesiData && sesiData.length > 1) {
       setErrorMessage("⚠️ PERINGATAN: Ditemukan lebih dari 1 Sesi berstatus OPEN. Harap nonaktifkan (CLOSE) salah satu sesi di menu Admin.")
-      setRuangList([])
-      setDeferredList([])
-      setTotalWaiting(0)
+      setRuangList([]); setDeferredList([]); setTotalWaiting(0)
       return
     }
 
@@ -146,14 +143,11 @@ export function Display() {
         setRuangList(mappedRuang)
         setDeferredList(deferData || [])
       } else {
-        setRuangList([])
-        setDeferredList([])
+        setRuangList([]); setDeferredList([])
       }
     } else {
       setInfoSesi({ nama_paroki: 'Belum Ada Sesi', sesi: '', hari: '', tanggal: '', jam_mulai: '', jam_selesai: '' })
-      setTotalWaiting(0)
-      setRuangList([])
-      setDeferredList([])
+      setTotalWaiting(0); setRuangList([]); setDeferredList([])
     }
   }
 
@@ -168,30 +162,54 @@ export function Display() {
   }
 
   return (
-    <div className="min-h-screen bg-slate-900 text-white flex flex-col overflow-hidden font-sans">
-      {/* HEADER - Compact */}
-      <header className="bg-slate-800 border-b-2 border-indigo-600 px-4 py-2 flex justify-between items-center shadow-lg">
-        <div>
-          <h1 className="text-2xl font-bold text-indigo-400">SISTEM ANTRIAN REKONSILIASI</h1>
-          <p className="text-sm text-slate-300">{infoSesi.nama_paroki} • {infoSesi.sesi}</p>
-          <p className="text-xs text-slate-400">{formatTanggal(infoSesi.tanggal)} | {infoSesi.jam_mulai} - {infoSesi.jam_selesai} WIB</p>
-        </div>
-        
-        <div className="text-right">
-          <p className="text-xl font-mono font-semibold text-slate-300 tracking-wider">
-            {currentTime.toLocaleTimeString('id-ID')}
-          </p>
-          <div className="mt-1 flex items-baseline justify-end gap-2">
-            <span className="text-sm text-slate-400 font-medium">Sisa Antrian:</span>
-            <span className="text-3xl font-extrabold text-yellow-400 drop-shadow-md">
-              {totalWaiting}
-            </span>
-            <span className="text-sm text-slate-400 font-medium">Orang</span>
-          </div>
-        </div>
-      </header>
+    <div className="min-h-screen bg-slate-900 text-white flex flex-col overflow-hidden font-sans relative">
+      
+      {/* ✅ FLOATING RESTORE BUTTON (muncul saat header di-hide) */}
+      {!showHeader && (
+        <button
+          onClick={() => setShowHeader(true)}
+          className="fixed top-3 right-3 z-50 bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-white px-3 py-2 rounded-lg shadow-2xl transition-all flex items-center gap-2 text-sm font-medium backdrop-blur-sm"
+          title="Tampilkan kembali header"
+        >
+          <span>👁</span>
+          <span>Tampilkan Info</span>
+        </button>
+      )}
 
-      {/* MAIN CONTENT */}
+      {/* ✅ HEADER (bisa di-hide) */}
+      {showHeader && (
+        <header className="bg-slate-800 border-b-2 border-indigo-600 px-4 py-2 flex justify-between items-center shadow-lg relative">
+          {/* Tombol X untuk hide header */}
+          <button
+            onClick={() => setShowHeader(false)}
+            className="absolute top-2 right-2 w-7 h-7 flex items-center justify-center bg-slate-700/50 hover:bg-red-600 text-slate-400 hover:text-white rounded-full transition-all opacity-40 hover:opacity-100 text-sm font-bold"
+            title="Sembunyikan header (tekan tombol mata di pojok untuk kembalikan)"
+          >
+            ✕
+          </button>
+
+          <div>
+            <h1 className="text-2xl font-bold text-indigo-400">SISTEM ANTRIAN REKONSILIASI</h1>
+            <p className="text-sm text-slate-300">{infoSesi.nama_paroki} • {infoSesi.sesi}</p>
+            <p className="text-xs text-slate-400">{formatTanggal(infoSesi.tanggal)} | {infoSesi.jam_mulai} - {infoSesi.jam_selesai} WIB</p>
+          </div>
+          
+          <div className="text-right">
+            <p className="text-xl font-mono font-semibold text-slate-300 tracking-wider">
+              {currentTime.toLocaleTimeString('id-ID')}
+            </p>
+            <div className="mt-1 flex items-baseline justify-end gap-2">
+              <span className="text-sm text-slate-400 font-medium">Sisa Antrian:</span>
+              <span className="text-3xl font-extrabold text-yellow-400 drop-shadow-md">
+                {totalWaiting}
+              </span>
+              <span className="text-sm text-slate-400 font-medium">Orang</span>
+            </div>
+          </div>
+        </header>
+      )}
+
+      {/* MAIN CONTENT - otomatis expand saat header di-hide */}
       <main className="flex-1 p-3 flex gap-3 overflow-hidden relative">
         {errorMessage && (
           <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-900/95 backdrop-blur-sm p-8">
@@ -217,10 +235,10 @@ export function Display() {
                   const allocated = ruang.peserta.filter((p: any) => p.status === 'ALLOCATED')
                   const isPaused = ruang.status === 'PAUSE'
                   
-                  // ✅ LOGIKA JUDUL: kalau nama_ruang kosong, "RUANG X" jadi judul utama
-                  const hasNamaRuang = ruang.nama_ruang && ruang.nama_ruang.trim() !== ''
-                  const judulUtama = hasNamaRuang ? ruang.nama_ruang : `RUANG ${ruang.nomor_ruang}`
-                  const subJudul = hasNamaRuang ? `RUANG ${ruang.nomor_ruang}` : null
+                  // ✅ Hanya nama_ruang yang tampil, nomor_ruang untuk sistem saja
+                  const judulRuang = ruang.nama_ruang && ruang.nama_ruang.trim() !== '' 
+                    ? ruang.nama_ruang 
+                    : `RUANG ${ruang.nomor_ruang}`
                   
                   return (
                     <div 
@@ -240,14 +258,9 @@ export function Display() {
                         {ruang.status}
                       </div>
 
-                      {/* ✅ HEADER RUANG - JUJUR & KONSISTEN */}
+                      {/* ✅ HANYA NAMA RUANG (besar & dominan) */}
                       <div className="mb-2 border-b border-slate-700 pb-2">
-                        {/* Judul utama (nama ruang ATAU "RUANG X" kalau nama kosong) */}
-                        <h2 className="text-xl font-bold text-white leading-tight">{judulUtama}</h2>
-                        {/* Sub judul: "RUANG X" (hanya muncul kalau ada nama_ruang) */}
-                        {subJudul && (
-                          <p className="text-xl font-bold text-white mt-1">{subJudul}</p>
-                        )}
+                        <h2 className="text-xl font-bold text-white leading-tight">{judulRuang}</h2>
                       </div>
 
                       {called.length > 0 && (
@@ -282,31 +295,56 @@ export function Display() {
                 })
               )}
 
-              {/* === KOLOM TUNDA (SIAP) === */}
-              <div className="rounded-xl p-3 border border-emerald-700 bg-slate-800 flex flex-col shadow-lg relative min-h-[200px]">
-                <div className="absolute top-0 right-0 px-2 py-1 rounded-bl-lg text-xs font-bold bg-emerald-600 text-white">
-                  ✅ TUNDA
-                </div>
-                
-                <div className="mb-2 border-b border-slate-700 pb-2">
-                  <h2 className="text-xl font-bold text-white">Hubungi Petugas Pintu</h2>
-                  <p className="text-xl font-bold text-white mt-1">TUNDA</p>
-                </div>
+              {/* === KOLOM TUNDA (bisa di-hide) === */}
+              {showTunda && (
+                <div className="rounded-xl p-3 border border-emerald-700 bg-slate-800 flex flex-col shadow-lg relative min-h-[200px]">
+                  {/* Tombol X untuk hide kotak Tunda */}
+                  <button
+                    onClick={() => setShowTunda(false)}
+                    className="absolute top-0 left-0 w-7 h-7 flex items-center justify-center bg-slate-700/50 hover:bg-red-600 text-slate-400 hover:text-white rounded-br-lg transition-all opacity-40 hover:opacity-100 text-sm font-bold z-10"
+                    title="Sembunyikan kotak Tunda"
+                  >
+                    ✕
+                  </button>
 
-                <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
-                  {deferredList.length === 0 ? (
-                    <div className="flex items-center justify-center h-32 text-slate-600 text-sm text-center">
-                      Tidak ada
-                    </div>
-                  ) : (
-                    deferredList.map((p: any) => (
-                      <div key={p.id_peserta} className="bg-emerald-900/30 border-2 border-emerald-600 rounded-lg p-3 text-center">
-                        <span className="text-3xl font-bold text-emerald-400">{formatNomor(p)}</span>
+                  <div className="absolute top-0 right-0 px-2 py-1 rounded-bl-lg text-xs font-bold bg-emerald-600 text-white">
+                    ✅ TUNDA
+                  </div>
+                  
+                  <div className="mb-2 border-b border-slate-700 pb-2">
+                    <h2 className="text-xl font-bold text-white">Hubungi Petugas Pintu</h2>
+                    <p className="text-xl font-bold text-white mt-1">TUNDA</p>
+                  </div>
+
+                  <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
+                    {deferredList.length === 0 ? (
+                      <div className="flex items-center justify-center h-32 text-slate-600 text-sm text-center">
+                        Tidak ada
                       </div>
-                    ))
-                  )}
+                    ) : (
+                      deferredList.map((p: any) => (
+                        <div key={p.id_peserta} className="bg-emerald-900/30 border-2 border-emerald-600 rounded-lg p-3 text-center">
+                          <span className="text-3xl font-bold text-emerald-400">{formatNomor(p)}</span>
+                        </div>
+                      ))
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
+
+              {/* ✅ Tombol restore Tunda (muncul saat Tunda di-hide) */}
+              {!showTunda && (
+                <div className="rounded-xl p-3 border-2 border-dashed border-emerald-700/50 bg-slate-800/30 flex flex-col items-center justify-center shadow-lg relative min-h-[200px]">
+                  <button
+                    onClick={() => setShowTunda(true)}
+                    className="flex flex-col items-center gap-2 text-emerald-400 hover:text-emerald-300 transition-all"
+                    title="Tampilkan kembali kotak Tunda"
+                  >
+                    <span className="text-4xl">👁</span>
+                    <span className="text-sm font-bold">Tampilkan Tunda</span>
+                  </button>
+                </div>
+              )}
 
             </div>
           </div>
@@ -319,6 +357,11 @@ export function Display() {
           Silentium Sacrum • Harap mempersiapkan hati dan menjaga ketenangan. • Pastikan nomor antrian Anda sudah terpanggil sebelum memasuki ruang. • Tuhan memberkati.
         </div>
       </footer>
+
+      <style>{`
+        @keyframes marquee { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
+        .animate-marquee { animation: marquee 30s linear infinite; }
+      `}</style>
     </div>
   )
 }
