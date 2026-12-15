@@ -21,6 +21,7 @@ import { PekanList } from './pages/admin/PekanList'
 import { SesiList } from './pages/admin/SesiList'
 import { RuangList } from './pages/admin/RuangList'
 import { PetugasSesiList } from './pages/admin/PetugasSesiList'
+import { BypassPeserta } from './pages/admin/BypassPeserta'
 
 // Petugas Pages
 import { PintuDashboard } from './pages/pintu/PintuDashboard'
@@ -73,8 +74,9 @@ function App() {
         <Route path="pekan" element={<PekanList />} />
         <Route path="sesi" element={<SesiList />} />
         <Route path="ruang" element={<RuangList />} />
-		<Route path="user" element={<UserManagement />} />
+		    <Route path="user" element={<UserManagement />} />
         <Route path="petugas" element={<PetugasSesiList />} />
+        <Route path="bypass" element={<BypassPeserta />} />
       </Route>
 
       {/* 5. Protected Petugas Routes */}

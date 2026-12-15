@@ -19,6 +19,7 @@ export function AdminLayout() {
     { name: 'Kelola Paroki', path: '/admin/paroki' },
     { name: 'Laporan', path: '/admin/laporan' },
     { name: 'Backup Data', path: '/admin/backup' },
+    { name: '🛠️ Bypass Peserta', path: '/admin/bypass' }, // ✅ BARIS BARU
   ]
 
   async function handleLogout() {
