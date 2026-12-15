@@ -85,13 +85,6 @@ export function BypassPeserta() {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editForm, setEditForm] = useState({ status: '', id_ruang: '', id_sesi: '' })
 
-  // ✅ MAP tenant_id → nama paroki
-  const parokiMap = useMemo(() => {
-    const map: Record<string, string> = {}
-    tenantList.forEach(t => { map[t.id] = t.nama_paroki })
-    return map
-  }, [tenantList])
-
   useEffect(() => { loadData() }, [])
 
   async function loadData() {
