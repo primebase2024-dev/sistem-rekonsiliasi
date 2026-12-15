@@ -334,30 +334,35 @@ export function Display() {
 
               {/* ✅ Tombol restore Tunda (muncul saat Tunda di-hide) */}
               {/* ✅ Tombol restore Tunda (muncul saat Tunda di-hide) */}
-              {/* ✅ FLOATING RESTORE BUTTONS - Hanya icon mata transparan */}
+              {/* ✅ FLOATING SETTINGS MENU - Satu tombol, 2 pilihan */}
               {(!showHeader || !showTunda) && (
-                <div className="fixed top-3 right-3 z-50 flex flex-col gap-2">
-                  {/* Tombol Tampilkan Header */}
-                  {!showHeader && (
-                    <button
-                      onClick={() => setShowHeader(true)}
-                      className="w-10 h-10 flex items-center justify-center bg-slate-800/30 hover:bg-slate-700/80 border border-slate-600/30 hover:border-slate-500 text-slate-400/30 hover:text-white rounded-full transition-all opacity-0 hover:opacity-100 backdrop-blur-sm text-lg"
-                      title="Tampilkan Info Sesi"
-                    >
-                      👁
-                    </button>
-                  )}
+                <div className="fixed top-3 right-3 z-50 group">
+                  {/* Tombol Settings (selalu terlihat saat ada yang di-hide) */}
+                  <button className="w-10 h-10 flex items-center justify-center bg-slate-800/50 hover:bg-slate-700/80 border border-slate-600/50 hover:border-slate-500 text-slate-400/50 hover:text-white rounded-full transition-all backdrop-blur-sm text-lg">
+                    ⚙️
+                  </button>
 
-                  {/* Tombol Tampilkan Tunda */}
-                  {!showTunda && (
-                    <button
-                      onClick={() => setShowTunda(true)}
-                      className="w-10 h-10 flex items-center justify-center bg-emerald-800/30 hover:bg-emerald-700/80 border border-emerald-600/30 hover:border-emerald-500 text-emerald-400/30 hover:text-white rounded-full transition-all opacity-0 hover:opacity-100 backdrop-blur-sm text-lg"
-                      title="Tampilkan Kotak Tunda"
-                    >
-                      👁
-                    </button>
-                  )}
+                  {/* Menu dropdown (muncul saat hover) */}
+                  <div className="absolute top-12 right-0 bg-slate-800/95 border border-slate-600 rounded-lg shadow-2xl p-2 min-w-[180px] opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200">
+                    {!showHeader && (
+                      <button
+                        onClick={() => setShowHeader(true)}
+                        className="w-full text-left px-3 py-2 text-slate-300 hover:bg-slate-700 hover:text-white rounded transition-colors text-sm flex items-center gap-2"
+                      >
+                        <span>👁</span>
+                        <span>Tampilkan Info</span>
+                      </button>
+                    )}
+                    {!showTunda && (
+                      <button
+                        onClick={() => setShowTunda(true)}
+                        className="w-full text-left px-3 py-2 text-slate-300 hover:bg-slate-700 hover:text-white rounded transition-colors text-sm flex items-center gap-2"
+                      >
+                        <span>👁</span>
+                        <span>Tampilkan Tunda</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
 
