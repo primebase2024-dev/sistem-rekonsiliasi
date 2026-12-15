@@ -42,7 +42,6 @@ export function RuangDashboard() {
   const [deferredList, setDeferredList] = useState<Peserta[]>([])
 
   const [currentSesiId, setCurrentSesiId] = useState<string>('')
-  const [kapasitasTunggu, setKapasitasTunggu] = useState<number>(5)
 
   const selectedRuangRef = useRef<Ruang | null>(null)
 
@@ -69,7 +68,7 @@ export function RuangDashboard() {
   }
 
   useEffect(() => { 
-    fetchRuang() // ✅ Cukup panggil fetchRuang, dia yang akan ambil sesi aktif duluan
+    fetchRuang()
     const channel = setupRealtime()
     return () => { supabase.removeChannel(channel) }
   }, [])
@@ -85,7 +84,6 @@ export function RuangDashboard() {
     }
   }, [selectedRuangId, ruangList])
 
-  // ✅ PERBAIKAN UTAMA: Fetch Sesi & Ruang secara berurutan (Sync)
   async function fetchRuang() {
     setLoading(true)
     
@@ -104,9 +102,7 @@ export function RuangDashboard() {
     const activeSesiId = sesiData?.id_sesi || ''
     const activeKapasitas = sesiData?.kapasitas_tunggu || 5
 
-    // Update state untuk UI
     setCurrentSesiId(activeSesiId)
-    setKapasitasTunggu(activeKapasitas)
 
     // 2. Baru ambil data Ruang
     let query = supabase
@@ -121,7 +117,6 @@ export function RuangDashboard() {
     const { data, error } = await query
 
     if (!error && data) {
-      // Mapping: Pakai activeSesiId langsung dari variabel lokal (bukan dari state)
       const flattened = data.map((item: any) => ({
         id_ruang: item.id_ruang, 
         nomor_ruang: item.nomor_ruang, 
@@ -129,7 +124,7 @@ export function RuangDashboard() {
         romo_nama: item.romo_nama, 
         status: item.status, 
         is_priority_room: item.is_priority_room === true, 
-        id_sesi: activeSesiId, // ✅ PASTI TERISI
+        id_sesi: activeSesiId, 
         kapasitas_tunggu: activeKapasitas 
       }))
       setRuangList(flattened)
@@ -140,12 +135,10 @@ export function RuangDashboard() {
   async function fetchCounters(id_sesi: string, id_ruang: string) {
     const tenantId = profile?.tenant_id
 
-    // WAITING dihitung per Sesi
     let wQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_sesi', id_sesi).eq('status', 'WAITING')
     if (tenantId) wQ = wQ.eq('tenant_id', tenantId)
     const { count: waiting } = await wQ
 
-    // Status lain dihitung per Ruang
     let aQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_ruang', id_ruang).in('status', ['ALLOCATED', 'CALLED'])
     if (tenantId) aQ = aQ.eq('tenant_id', tenantId)
     const { count: allocated } = await aQ
@@ -218,12 +211,11 @@ export function RuangDashboard() {
       let query = supabase
         .from('rekonsiliasi_peserta')
         .select('id_peserta, is_priority, nomor_antrian, prefix')
-        .eq('id_sesi', selectedRuang.id_sesi) // ✅ Sekarang id_sesi pasti terisi
+        .eq('id_sesi', selectedRuang.id_sesi)
         .eq('status', 'WAITING')
 
       if (tenantId) query = query.eq('tenant_id', tenantId)
 
-      // ✅ FILTER BADAK: Ruang Reguler HANYA ambil A (False atau Null)
       if (!isPriorityRoom) {
         query = query.or('is_priority.eq.false,is_priority.is.null')
       }
