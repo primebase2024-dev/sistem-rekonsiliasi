@@ -333,17 +333,15 @@ export function Display() {
               )}
 
               {/* ✅ Tombol restore Tunda (muncul saat Tunda di-hide) */}
+              {/* ✅ Tombol restore Tunda (muncul saat Tunda di-hide) */}
               {!showTunda && (
-                <div className="rounded-xl p-3 border-2 border-dashed border-emerald-700/50 bg-slate-800/30 flex flex-col items-center justify-center shadow-lg relative min-h-[200px]">
-                  <button
-                    onClick={() => setShowTunda(true)}
-                    className="flex flex-col items-center gap-2 text-emerald-400 hover:text-emerald-300 transition-all"
-                    title="Tampilkan kembali kotak Tunda"
-                  >
-                    <span className="text-4xl">👁</span>
-                    <span className="text-sm font-bold">Tampilkan Tunda</span>
-                  </button>
-                </div>
+                <button
+                  onClick={() => setShowTunda(true)}
+                  className="fixed top-20 right-3 z-50 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-3 py-2 rounded-lg transition-all opacity-0 hover:opacity-100 text-sm font-medium backdrop-blur-sm border border-emerald-600/30"
+                  title="Tampilkan kembali kotak Tunda"
+                >
+                  👁 Tunda
+                </button>
               )}
 
             </div>
