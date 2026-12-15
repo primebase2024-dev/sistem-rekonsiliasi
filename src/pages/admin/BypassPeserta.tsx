@@ -13,6 +13,14 @@ interface Peserta {
   id_ruang?: string
   id_sesi?: string
   waktu_daftar?: string
+  waktu_waiting?: string
+  waktu_allocated?: string
+  waktu_called?: string
+  waktu_masuk?: string
+  waktu_deferred?: string
+  waktu_selesai?: string
+  created_at?: string
+  updated_at?: string
   ruang_nama?: string
   sesi_nama?: string
 }
@@ -31,7 +39,20 @@ interface Sesi {
 const STATUS_OPTIONS = ['WAITING', 'ALLOCATED', 'CALLED', 'SERVING', 'COMPLETED', 'DEFERRED', 'CANCELLED']
 const PREFIX_OPTIONS = ['A', 'P']
 
-// ✅ HELPER: Format waktu jadi friendly (tanggal + jam:menit saja)
+// ✅ FIELD WAKTU yang bisa difilter
+const WAKTU_OPTIONS = [
+  { value: 'waktu_daftar', label: 'Waktu Daftar' },
+  { value: 'waktu_masuk', label: 'Waktu Masuk Ruang' },
+  { value: 'waktu_selesai', label: 'Waktu Selesai' },
+  { value: 'waktu_called', label: 'Waktu Dipanggil' },
+  { value: 'waktu_allocated', label: 'Waktu Dialokasikan' },
+  { value: 'waktu_waiting', label: 'Waktu Mulai Waiting' },
+  { value: 'waktu_deferred', label: 'Waktu Ditunda' },
+  { value: 'created_at', label: 'Dibuat (System)' },
+  { value: 'updated_at', label: 'Terakhir Diubah' },
+]
+
+// ✅ HELPER: Format waktu friendly (tanggal + jam:menit)
 function formatWaktu(waktuStr?: string): string {
   if (!waktuStr) return '-'
   try {
@@ -49,21 +70,6 @@ function formatWaktu(waktuStr?: string): string {
   }
 }
 
-// ✅ HELPER: Extract tanggal (YYYY-MM-DD) untuk filter
-function extractTanggal(waktuStr?: string): string {
-  if (!waktuStr) return ''
-  try {
-    const d = new Date(waktuStr)
-    if (isNaN(d.getTime())) return ''
-    const yyyy = d.getFullYear()
-    const mm = String(d.getMonth() + 1).padStart(2, '0')
-    const dd = String(d.getDate()).padStart(2, '0')
-    return `${yyyy}-${mm}-${dd}`
-  } catch {
-    return ''
-  }
-}
-
 export function BypassPeserta() {
   const { profile, signOut } = useAuth()
   const navigate = useNavigate()
@@ -73,13 +79,16 @@ export function BypassPeserta() {
   const [sesiList, setSesiList] = useState<Sesi[]>([])
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
 
-  // ✅ FILTER STATES (semua independent, bisa dikombinasikan)
+  // ✅ FILTER STATES
   const [filterNomor, setFilterNomor] = useState<string>('')
   const [filterStatus, setFilterStatus] = useState<string>('')
   const [filterSesi, setFilterSesi] = useState<string>('')
   const [filterPrefix, setFilterPrefix] = useState<string>('')
-  const [filterTanggal, setFilterTanggal] = useState<string>('')
+  const [filterWaktuField, setFilterWaktuField] = useState<string>('waktu_daftar')
+  const [filterDari, setFilterDari] = useState<string>('')
+  const [filterSampai, setFilterSampai] = useState<string>('')
 
   // Edit state
   const [editingId, setEditingId] = useState<string | null>(null)
@@ -97,22 +106,19 @@ export function BypassPeserta() {
     setLoading(true)
     const tenantId = profile?.tenant_id
 
-    // Load semua peserta (filter di frontend)
     let pQ = supabase
       .from('rekonsiliasi_peserta')
-      .select('id_peserta, nomor_antrian, prefix, nama, is_priority, status, id_ruang, id_sesi, waktu_daftar')
+      .select('*')
       .order('waktu_daftar', { ascending: false })
       .order('nomor_antrian', { ascending: true })
 
     if (tenantId) pQ = pQ.eq('tenant_id', tenantId)
     const { data: pData } = await pQ
 
-    // Load ruang
     let rQ = supabase.from('rekonsiliasi_ruang').select('id_ruang, nomor_ruang, nama_ruang').order('nomor_ruang')
     if (tenantId) rQ = rQ.eq('tenant_id', tenantId)
     const { data: rData } = await rQ
 
-    // Load sesi
     let sQ = supabase.from('rekonsiliasi_sesi').select('id_sesi, sesi').order('created_at', { ascending: false })
     if (tenantId) sQ = sQ.eq('tenant_id', tenantId)
     const { data: sData } = await sQ
@@ -131,6 +137,15 @@ export function BypassPeserta() {
     setRuangList(rData || [])
     setSesiList(sData || [])
     setLoading(false)
+  }
+
+  // ✅ TOMBOL CARI: Reload data dari DB + scroll ke hasil
+  async function handleCari() {
+    setRefreshing(true)
+    await loadData()
+    setRefreshing(false)
+    // Scroll ke tabel hasil
+    document.getElementById('hasil-bypass')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   }
 
   async function handleSave(peserta: Peserta) {
@@ -175,7 +190,9 @@ export function BypassPeserta() {
     setFilterStatus('')
     setFilterSesi('')
     setFilterPrefix('')
-    setFilterTanggal('')
+    setFilterWaktuField('waktu_daftar')
+    setFilterDari('')
+    setFilterSampai('')
   }
 
   async function handleLogout() {
@@ -183,7 +200,7 @@ export function BypassPeserta() {
     navigate('/')
   }
 
-  // ✅ FILTER LOGIC: Semua filter di-AND-kan, semua opsional
+  // ✅ FILTER LOGIC dengan rentang waktu
   const filteredList = pesertaList.filter(p => {
     if (filterNomor) {
       const nomorStr = `${p.prefix || 'A'}-${String(p.nomor_antrian).padStart(3, '0')}`
@@ -192,9 +209,15 @@ export function BypassPeserta() {
     if (filterStatus && p.status !== filterStatus) return false
     if (filterSesi && p.id_sesi !== filterSesi) return false
     if (filterPrefix && p.prefix !== filterPrefix) return false
-    if (filterTanggal) {
-      const tanggalPeserta = extractTanggal(p.waktu_daftar)
-      if (tanggalPeserta !== filterTanggal) return false
+
+    // ✅ Filter rentang waktu
+    if (filterDari || filterSampai) {
+      const waktuStr = (p as any)[filterWaktuField]
+      if (!waktuStr) return false // kalau field kosong, exclude
+      const waktuPeserta = new Date(waktuStr)
+      if (isNaN(waktuPeserta.getTime())) return false
+      if (filterDari && waktuPeserta < new Date(filterDari)) return false
+      if (filterSampai && waktuPeserta > new Date(filterSampai)) return false
     }
     return true
   })
@@ -212,8 +235,8 @@ export function BypassPeserta() {
     return colors[status] || 'bg-gray-100 text-gray-800'
   }
 
-  // Hitung berapa filter aktif (untuk badge)
-  const activeFilterCount = [filterNomor, filterStatus, filterSesi, filterPrefix, filterTanggal].filter(Boolean).length
+  const activeFilterCount = [filterNomor, filterStatus, filterSesi, filterPrefix, filterDari, filterSampai].filter(Boolean).length
+  const waktuKolomLabel = WAKTU_OPTIONS.find(o => o.value === filterWaktuField)?.label || 'Waktu'
 
   if (loading) return <div className="min-h-screen flex items-center justify-center text-indigo-600">Memuat data...</div>
 
@@ -236,13 +259,12 @@ export function BypassPeserta() {
               <h3 className="text-sm font-bold text-red-800">FITUR BYPASS MANUAL</h3>
               <p className="text-xs text-red-700 mt-1">
                 Gunakan fitur ini HANYA untuk memperbaiki data yang salah. Setiap perubahan langsung tersimpan ke database.
-                Pastikan Anda sudah memverifikasi data sebelum menyimpan.
               </p>
             </div>
           </div>
         </div>
 
-        {/* ✅ FILTER BAR - Multi Filter */}
+        {/* ✅ FILTER BAR - Multi Filter + Rentang Waktu */}
         <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-200">
           <div className="flex items-center justify-between mb-3">
             <h3 className="text-sm font-bold text-gray-700">🔍 Filter Peserta</h3>
@@ -253,8 +275,8 @@ export function BypassPeserta() {
             )}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
-            {/* Filter Nomor Antrian */}
+          {/* Baris 1: Nomor, Sesi, Status, Prefix */}
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Nomor Antrian</label>
               <input
@@ -265,8 +287,6 @@ export function BypassPeserta() {
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-red-500 outline-none"
               />
             </div>
-
-            {/* Filter Sesi */}
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Sesi</label>
               <select
@@ -278,8 +298,6 @@ export function BypassPeserta() {
                 {sesiList.map(s => <option key={s.id_sesi} value={s.id_sesi}>{s.sesi}</option>)}
               </select>
             </div>
-
-            {/* Filter Status */}
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Status</label>
               <select
@@ -291,8 +309,6 @@ export function BypassPeserta() {
                 {STATUS_OPTIONS.map(s => <option key={s} value={s}>{s}</option>)}
               </select>
             </div>
-
-            {/* Filter Prefix */}
             <div>
               <label className="block text-xs font-medium text-gray-600 mb-1">Prefix</label>
               <select
@@ -308,35 +324,74 @@ export function BypassPeserta() {
                 ))}
               </select>
             </div>
+          </div>
 
-            {/* Filter Tanggal Daftar */}
+          {/* Baris 2: Field Waktu + Rentang Dari-Sampai */}
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-3 mb-3">
             <div>
-              <label className="block text-xs font-medium text-gray-600 mb-1">Tanggal Daftar</label>
+              <label className="block text-xs font-medium text-gray-600 mb-1">Field Waktu</label>
+              <select
+                value={filterWaktuField}
+                onChange={(e) => setFilterWaktuField(e.target.value)}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-red-500 outline-none"
+              >
+                {WAKTU_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">Dari (mulai)</label>
               <input
-                type="date"
-                value={filterTanggal}
-                onChange={(e) => setFilterTanggal(e.target.value)}
+                type="datetime-local"
+                value={filterDari}
+                onChange={(e) => setFilterDari(e.target.value)}
                 className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-red-500 outline-none"
               />
             </div>
+            <div>
+              <label className="block text-xs font-medium text-gray-600 mb-1">Sampai (akhir)</label>
+              <input
+                type="datetime-local"
+                value={filterSampai}
+                onChange={(e) => setFilterSampai(e.target.value)}
+                className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-2 focus:ring-red-500 outline-none"
+              />
+            </div>
+            {/* Tombol Cari & Reset di kolom ke-4 */}
+            <div className="flex items-end gap-2">
+              <button
+                onClick={handleCari}
+                disabled={refreshing}
+                className="flex-1 px-4 py-2 bg-red-600 hover:bg-red-700 disabled:bg-gray-300 text-white text-sm font-bold rounded-lg transition flex items-center justify-center gap-2"
+              >
+                {refreshing ? (
+                  <><span className="animate-spin h-4 w-4 border-2 border-white border-t-transparent rounded-full"></span> Memuat...</>
+                ) : (
+                  <>🔍 Cari Data</>
+                )}
+              </button>
+              <button
+                onClick={resetFilter}
+                disabled={activeFilterCount === 0}
+                className="px-3 py-2 bg-gray-200 hover:bg-gray-300 disabled:bg-gray-100 disabled:text-gray-400 text-gray-700 rounded-lg text-sm font-medium"
+                title="Reset semua filter"
+              >
+                🔄
+              </button>
+            </div>
           </div>
 
-          <div className="flex items-center justify-between mt-3 pt-3 border-t border-gray-100">
-            <button
-              onClick={resetFilter}
-              disabled={activeFilterCount === 0}
-              className="px-4 py-2 bg-gray-200 hover:bg-gray-300 disabled:bg-gray-100 disabled:text-gray-400 text-gray-700 rounded-lg text-sm font-medium transition"
-            >
-              🔄 Reset Filter
-            </button>
-            <div className="text-xs text-gray-500">
-              Menampilkan <span className="font-bold text-gray-900">{filteredList.length}</span> dari <span className="font-bold text-gray-900">{pesertaList.length}</span> peserta
-            </div>
+          <div className="text-xs text-gray-500 pt-2 border-t border-gray-100">
+            Menampilkan <span className="font-bold text-gray-900">{filteredList.length}</span> dari <span className="font-bold text-gray-900">{pesertaList.length}</span> peserta
+            {filterDari || filterSampai ? (
+              <span className="ml-2 text-red-600">
+                (filter: {waktuKolomLabel} {filterDari ? `≥ ${filterDari.replace('T', ' ')}` : ''} {filterSampai ? `≤ ${filterSampai.replace('T', ' ')}` : ''})
+              </span>
+            ) : null}
           </div>
         </div>
 
         {/* Tabel Peserta */}
-        <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+        <div id="hasil-bypass" className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
           <div className="overflow-x-auto">
             <table className="min-w-full divide-y divide-gray-200">
               <thead className="bg-gray-50">
@@ -346,7 +401,7 @@ export function BypassPeserta() {
                   <th className="px-4 py-3 text-left text-xs font-bold text-gray-600 uppercase">Status</th>
                   <th className="px-4 py-3 text-left text-xs font-bold text-gray-600 uppercase">Ruang</th>
                   <th className="px-4 py-3 text-left text-xs font-bold text-gray-600 uppercase">Sesi</th>
-                  <th className="px-4 py-3 text-left text-xs font-bold text-gray-600 uppercase">Waktu Daftar</th>
+                  <th className="px-4 py-3 text-left text-xs font-bold text-gray-600 uppercase">{waktuKolomLabel}</th>
                   <th className="px-4 py-3 text-left text-xs font-bold text-gray-600 uppercase">Aksi</th>
                 </tr>
               </thead>
@@ -361,6 +416,7 @@ export function BypassPeserta() {
                   filteredList.map((p) => {
                     const isEditing = editingId === p.id_peserta
                     const nomorDisplay = `${p.prefix || 'A'}-${String(p.nomor_antrian).padStart(3, '0')}`
+                    const waktuKolomValue = (p as any)[filterWaktuField]
 
                     return (
                       <tr key={p.id_peserta} className={isEditing ? 'bg-yellow-50' : 'hover:bg-gray-50'}>
@@ -423,7 +479,7 @@ export function BypassPeserta() {
                           )}
                         </td>
                         <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">
-                          {formatWaktu(p.waktu_daftar)}
+                          {formatWaktu(waktuKolomValue)}
                         </td>
                         <td className="px-4 py-3 whitespace-nowrap">
                           {isEditing ? (
@@ -471,7 +527,7 @@ export function BypassPeserta() {
 
         {/* Info Footer */}
         <div className="text-center text-xs text-gray-400 py-4">
-          💡 Tip: Klik kolom filter untuk mengaktifkan. Kombinasi beberapa filter = hasil lebih spesifik.
+          💡 Tip: Filter bekerja real-time. Tombol "🔍 Cari Data" untuk reload dari database.
         </div>
       </main>
     </div>
