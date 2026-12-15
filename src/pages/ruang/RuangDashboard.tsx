@@ -87,7 +87,6 @@ export function RuangDashboard() {
   async function fetchRuang() {
     setLoading(true)
     
-    // 1. Ambil Sesi yang OPEN terlebih dahulu untuk menghindari race condition
     let sesiQuery = supabase
       .from('rekonsiliasi_sesi')
       .select('id_sesi, kapasitas_tunggu')
@@ -104,7 +103,6 @@ export function RuangDashboard() {
 
     setCurrentSesiId(activeSesiId)
 
-    // 2. Baru ambil data Ruang (Aset Tenant)
     let query = supabase
       .from('rekonsiliasi_ruang')
       .select('id_ruang, nomor_ruang, nama_ruang, romo_nama, status, is_priority_room')
@@ -117,16 +115,22 @@ export function RuangDashboard() {
     const { data, error } = await query
 
     if (!error && data) {
-      const flattened = data.map((item: any) => ({
-        id_ruang: item.id_ruang, 
-        nomor_ruang: item.nomor_ruang, 
-        nama_ruang: item.nama_ruang,
-        romo_nama: item.romo_nama, 
-        status: item.status, 
-        is_priority_room: item.is_priority_room === true, 
-        id_sesi: activeSesiId, 
-        kapasitas_tunggu: activeKapasitas 
-      }))
+      const flattened = data.map((item: any) => {
+        // ✅ DEBUG: Log is_priority_room dari database
+        console.log(`Ruang ${item.nomor_ruang} (${item.nama_ruang}): is_priority_room = ${item.is_priority_room} (type: ${typeof item.is_priority_room})`)
+        
+        return {
+          id_ruang: item.id_ruang, 
+          nomor_ruang: item.nomor_ruang, 
+          nama_ruang: item.nama_ruang,
+          romo_nama: item.romo_nama, 
+          status: item.status, 
+          // ✅ PAKAI STRICT BOOLEAN CHECK
+          is_priority_room: item.is_priority_room === true, 
+          id_sesi: activeSesiId, 
+          kapasitas_tunggu: activeKapasitas 
+        }
+      })
       setRuangList(flattened)
     }
     setLoading(false)
@@ -184,6 +188,7 @@ export function RuangDashboard() {
     setDeferredList(deferData || [])
   }
 
+  // ✅ FIX: Filter Prioritas yang Lebih Eksplisit
   async function handleNextAllocated() {
     if (!selectedRuang) return
     setAllocating(true)
@@ -207,6 +212,13 @@ export function RuangDashboard() {
       }
 
       const isPriorityRoom = selectedRuang.is_priority_room === true
+      
+      // ✅ DEBUG: Log is_priority_room dari selectedRuang
+      console.log(`\n=== HANDLE NEXT ALLOCATED ===`)
+      console.log(`Ruang: ${selectedRuang.nama_ruang} (No. ${selectedRuang.nomor_ruang})`)
+      console.log(`is_priority_room: ${selectedRuang.is_priority_room} (type: ${typeof selectedRuang.is_priority_room})`)
+      console.log(`isPriorityRoom (boolean): ${isPriorityRoom}`)
+      console.log(`Slots available: ${slotsAvailable}`)
 
       let query = supabase
         .from('rekonsiliasi_peserta')
@@ -216,9 +228,13 @@ export function RuangDashboard() {
 
       if (tenantId) query = query.eq('tenant_id', tenantId)
 
-      // Ruang Reguler HANYA ambil A (False atau Null)
+      // ✅ FILTER YANG LEBIH EKSPLISIT
       if (!isPriorityRoom) {
-        query = query.or('is_priority.eq.false,is_priority.is.null')
+        // Ruang Reguler: HANYA ambil yang is_priority = false (bukan null, bukan true)
+        console.log(`Filter: Ruang Reguler - hanya ambil is_priority = false`)
+        query = query.eq('is_priority', false)
+      } else {
+        console.log(`Filter: Ruang Prioritas - ambil semua (P dan A)`)
       }
       
       query = query
@@ -227,6 +243,13 @@ export function RuangDashboard() {
         .limit(slotsAvailable)
 
       const { data: candidates, error: fetchError } = await query
+      
+      // ✅ DEBUG: Log hasil query
+      console.log(`Candidates found: ${candidates?.length || 0}`)
+      if (candidates && candidates.length > 0) {
+        console.log(`First candidate: ${candidates[0].prefix}-${candidates[0].nomor_antrian} (is_priority: ${candidates[0].is_priority})`)
+      }
+      
       if (fetchError) throw fetchError
 
       if (!candidates || candidates.length === 0) {
@@ -242,6 +265,8 @@ export function RuangDashboard() {
 
       if (updateError) throw updateError
 
+      console.log(`✅ Berhasil alokasi ${idsToAllocate.length} peserta ke ruang ${selectedRuang.nama_ruang}`)
+      
       refreshData()
     } catch (err: any) { 
       alert('Gagal alokasi: ' + (err.message || err)) 
@@ -250,10 +275,9 @@ export function RuangDashboard() {
     }
   }
 
-  // ✅ FITUR BARU: Kembalikan peserta ke WAITING jika salah alokasi
   async function handleBatalAlokasi(peserta: Peserta) {
     if (!selectedRuang) return
-    if (!confirm(`Kembalikan ${formatNomor(peserta.nomor_antrian, peserta.prefix)} ke antrian WAITING?`)) return
+    if (!confirm(`Kembalikan ${peserta.prefix || 'A'}-${String(peserta.nomor_antrian).padStart(3, '0')} ke antrian WAITING?`)) return
     
     setProcessing(true)
     try {
@@ -273,7 +297,7 @@ export function RuangDashboard() {
 
   async function handlePesertaMasuk(peserta: Peserta) {
     if (!selectedRuang) return
-    if (servingPeserta) { alert(`⚠️ Ruang sedang melayani ${formatNomor(servingPeserta.nomor_antrian, servingPeserta.prefix)}. Selesaikan terlebih dahulu.`); return }
+    if (servingPeserta) { alert(`⚠️ Ruang sedang melayani ${servingPeserta.prefix || 'A'}-${String(servingPeserta.nomor_antrian).padStart(3, '0')}. Selesaikan terlebih dahulu.`); return }
     setProcessing(true)
     try {
       const { error } = await supabase.rpc('rpc_peserta_masuk', { p_id_peserta: peserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
@@ -284,7 +308,7 @@ export function RuangDashboard() {
 
   async function handleBatalMasuk() {
     if (!selectedRuang || !servingPeserta) return
-    if (!confirm(`Batalkan masuk untuk ${formatNomor(servingPeserta.nomor_antrian, servingPeserta.prefix)}?`)) return
+    if (!confirm(`Batalkan masuk untuk ${servingPeserta.prefix || 'A'}-${String(servingPeserta.nomor_antrian).padStart(3, '0')}?`)) return
     setProcessing(true)
     try {
       const { error } = await supabase.rpc('rpc_batal_masuk', { p_id_peserta: servingPeserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
@@ -305,7 +329,7 @@ export function RuangDashboard() {
 
   async function handleDefer(peserta: Peserta) {
     if (!selectedRuang) return
-    if (!confirm(`Tunda peserta ${formatNomor(peserta.nomor_antrian, peserta.prefix)}?`)) return
+    if (!confirm(`Tunda peserta ${peserta.prefix || 'A'}-${String(peserta.nomor_antrian).padStart(3, '0')}?`)) return
     setProcessing(true)
     try {
       const { error } = await supabase.rpc('rpc_defer_peserta', { p_id_peserta: peserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
@@ -390,7 +414,7 @@ export function RuangDashboard() {
             <option value="">-- Pilih Ruang --</option>
             {ruangList.map((r) => (
               <option key={r.id_ruang} value={r.id_ruang}>
-                Ruang {r.nomor_ruang} ({r.nama_ruang}) - {r.is_priority_room ? '⭐ PRIORITAS' : 'REGULER'} | {r.status}
+                {r.nama_ruang} ({r.is_priority_room ? '⭐ PRIORITAS' : 'REGULER'}) - {r.status}
               </option>
             ))}
           </select>
@@ -460,8 +484,6 @@ export function RuangDashboard() {
                               <button onClick={() => handleCall(p)} disabled={processing} className="px-3 py-2 bg-yellow-500 hover:bg-yellow-600 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm">PANGGIL</button>
                             )}
                             <button onClick={() => handleDefer(p)} disabled={processing} className="px-3 py-2 bg-red-500 hover:bg-red-600 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm">TUNDA</button>
-                            
-                            {/* ✅ TOMBOL BARU: BATAL ALOKASI */}
                             <button 
                               onClick={() => handleBatalAlokasi(p)} 
                               disabled={processing} 
