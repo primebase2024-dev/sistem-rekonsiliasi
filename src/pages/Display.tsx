@@ -21,15 +21,16 @@ interface Ruang {
 }
 
 // ✅ FUNGSI BUNYI NOTIFIKASI
-function playSound(filename: string, volume: number = 0.3) {
+function playSound(filename: string, volume: number = 0.3, audioUnlocked: boolean = false): boolean {
+  if (!audioUnlocked) return false
   try {
     const audio = new Audio(`/${filename}`)
     audio.volume = volume
-    audio.play().catch(err => {
-      console.log('Audio play failed:', err)
-    })
+    audio.play().catch(err => console.log('Audio play failed:', err))
+    return true
   } catch (err) {
     console.log('Audio error:', err)
+    return false
   }
 }
 
@@ -44,7 +45,17 @@ export function Display() {
   const [currentTime, setCurrentTime] = useState(new Date())
   const [errorMessage, setErrorMessage] = useState('')
 
-  // ✅ STATE INTERAKTIF (persisten via localStorage)
+  // ✅ STATE: Audio unlock
+  const [audioUnlocked, setAudioUnlocked] = useState<boolean>(() => {
+    const saved = localStorage.getItem('display_audio_unlocked')
+    return saved === 'true'
+  })
+  const [showAudioPrompt, setShowAudioPrompt] = useState<boolean>(() => {
+    const saved = localStorage.getItem('display_audio_unlocked')
+    return saved !== 'true'
+  })
+
+  // ✅ STATE INTERAKTIF
   const [showHeader, setShowHeader] = useState<boolean>(() => {
     const saved = localStorage.getItem('display_show_header')
     return saved !== 'false'
@@ -54,27 +65,77 @@ export function Display() {
     return saved !== 'false'
   })
 
-  // ✅ TRACKING: Simpan peserta CALLED & ALLOCATED sebelumnya
+  // ✅ STATE: Ruang yang sedang berkedip (karena ada perubahan)
+  const [blinkingRooms, setBlinkingRooms] = useState<Set<string>>(new Set())
+
+  // ✅ TRACKING
   const previousCalledRef = useRef<Set<string>>(new Set())
   const previousAllocatedRef = useRef<Set<string>>(new Set())
+  const audioContextRef = useRef<AudioContext | null>(null)
 
   useEffect(() => { localStorage.setItem('display_show_header', String(showHeader)) }, [showHeader])
   useEffect(() => { localStorage.setItem('display_show_tunda', String(showTunda)) }, [showTunda])
+  useEffect(() => { localStorage.setItem('display_audio_unlocked', String(audioUnlocked)) }, [audioUnlocked])
 
-  // ✅ KEYBOARD SHORTCUT: H = Header, T = Tunda
+  // ✅ UNLOCK AUDIO
+  function unlockAudio() {
+    try {
+      if (!audioContextRef.current) {
+        audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)()
+      }
+      if (audioContextRef.current.state === 'suspended') {
+        audioContextRef.current.resume()
+      }
+      const testAudio = new Audio('/elevator.mp3')
+      testAudio.volume = 0.01
+      testAudio.play().then(() => {
+        setAudioUnlocked(true)
+        setShowAudioPrompt(false)
+        console.log('✅ Audio unlocked!')
+      }).catch(err => console.log('❌ Audio unlock failed:', err))
+    } catch (err) {
+      console.log('Audio unlock error:', err)
+    }
+  }
+
+  // ✅ KEYBOARD SHORTCUT
   useEffect(() => {
     const handleKeyPress = (e: KeyboardEvent) => {
       if (e.key === 'h' || e.key === 'H') setShowHeader(prev => !prev)
       if (e.key === 't' || e.key === 'T') setShowTunda(prev => !prev)
+      if (e.key === ' ' && !audioUnlocked) {
+        e.preventDefault()
+        unlockAudio()
+      }
     }
     window.addEventListener('keydown', handleKeyPress)
     return () => window.removeEventListener('keydown', handleKeyPress)
-  }, [])
+  }, [audioUnlocked])
 
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 1000)
     return () => clearInterval(timer)
   }, [])
+
+  // ✅ FUNGSI: Tambahkan ruang ke daftar berkedip, auto-clear setelah 2.5 detik
+  function triggerBlink(roomIds: string[]) {
+    if (roomIds.length === 0) return
+    
+    setBlinkingRooms(prev => {
+      const newSet = new Set(prev)
+      roomIds.forEach(id => newSet.add(id))
+      return newSet
+    })
+
+    // Auto-clear setelah 2.5 detik (5x kedipan @ 0.5s)
+    setTimeout(() => {
+      setBlinkingRooms(prev => {
+        const newSet = new Set(prev)
+        roomIds.forEach(id => newSet.delete(id))
+        return newSet
+      })
+    }, 2500)
+  }
 
   useEffect(() => {
     fetchData() 
@@ -168,46 +229,53 @@ export function Display() {
           peserta: (pesertaData || []).filter((p: any) => p.id_ruang === r.id_ruang)
         }))
 
-        // ✅ DETEKSI PESERTA CALLED BARU
+        // ✅ DETEKSI PERUBAHAN
         const currentCalled = new Set<string>()
         const currentAllocated = new Set<string>()
+        const newCalledRoomIds = new Set<string>() // ✅ Ruang yang ada CALLED baru
+        const newAllocatedRoomIds = new Set<string>() // ✅ Ruang yang ada ALLOCATED baru
         
         pesertaData?.forEach((p: any) => {
-          if (p.status === 'CALLED') currentCalled.add(p.id_peserta)
-          if (p.status === 'ALLOCATED') currentAllocated.add(p.id_peserta)
+          if (p.status === 'CALLED') {
+            currentCalled.add(p.id_peserta)
+            if (!previousCalledRef.current.has(p.id_peserta)) {
+              newCalledRoomIds.add(p.id_ruang) // ✅ Track ruang mana yang berubah
+            }
+          }
+          if (p.status === 'ALLOCATED') {
+            currentAllocated.add(p.id_peserta)
+            if (!previousAllocatedRef.current.has(p.id_peserta)) {
+              newAllocatedRoomIds.add(p.id_ruang) // ✅ Track ruang mana yang berubah
+            }
+          }
         })
 
         const prevCalled = previousCalledRef.current
         const prevAllocated = previousAllocatedRef.current
 
-        let hasNewCalled = false
-        let hasNewAllocated = false
+        const hasNewCalled = newCalledRoomIds.size > 0
+        const hasNewAllocated = newAllocatedRoomIds.size > 0
 
-        // Cek CALLED baru (yang belum ada di previous)
-        currentCalled.forEach(id => {
-          if (!prevCalled.has(id)) hasNewCalled = true
-        })
-
-        // Cek ALLOCATED baru (yang belum ada di previous)
-        currentAllocated.forEach(id => {
-          if (!prevAllocated.has(id)) hasNewAllocated = true
-        })
-
-        // Update ref untuk cycle berikutnya
         previousCalledRef.current = currentCalled
         previousAllocatedRef.current = currentAllocated
 
-        // ✅ BUNYI: Prioritaskan CALLED (lebih penting untuk umat)
-        // Kalau ada CALLED baru → elevator.mp3
-        // Kalau hanya ada ALLOCATED baru → dragon.mp3
-        // Kalau ada keduanya → elevator.mp3 (karena lebih urgent)
         const isInitialLoad = prevCalled.size === 0 && prevAllocated.size === 0
 
-        if (!isInitialLoad) {
+        // ✅ BUNYI + BERKEDIP (hanya kalau audio unlocked & bukan load pertama)
+        if (!isInitialLoad && audioUnlocked) {
           if (hasNewCalled) {
-            playSound('elevator.mp3', 0.4)
+            playSound('elevator.mp3', 0.4, true)
+            triggerBlink(Array.from(newCalledRoomIds)) // ✅ Berkedip
           } else if (hasNewAllocated) {
-            playSound('dragon.mp3', 0.3)
+            playSound('dragon.mp3', 0.3, true)
+            triggerBlink(Array.from(newAllocatedRoomIds)) // ✅ Berkedip
+          }
+        } else if (!isInitialLoad && !audioUnlocked) {
+          // ✅ Tetap berkedip walau audio belum unlock (visual cue)
+          if (hasNewCalled) {
+            triggerBlink(Array.from(newCalledRoomIds))
+          } else if (hasNewAllocated) {
+            triggerBlink(Array.from(newAllocatedRoomIds))
           }
         }
 
@@ -239,7 +307,29 @@ export function Display() {
   return (
     <div className="min-h-screen bg-slate-900 text-white flex flex-col overflow-hidden font-sans relative">
       
-      {/* ✅ HEADER (bisa di-hide dengan tekan H) */}
+      {/* ✅ AUDIO UNLOCK PROMPT */}
+      {showAudioPrompt && (
+        <div className="fixed inset-0 z-[100] bg-slate-900/95 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-slate-800 border-2 border-indigo-600 rounded-2xl p-8 max-w-md text-center shadow-2xl">
+            <div className="text-6xl mb-4">🔊</div>
+            <h2 className="text-2xl font-bold text-white mb-3">Aktifkan Suara Notifikasi</h2>
+            <p className="text-slate-300 mb-6 text-sm">
+              Klik tombol di bawah untuk mengaktifkan bunyi saat ada peserta dipanggil atau dialokasikan.
+            </p>
+            <button
+              onClick={unlockAudio}
+              className="px-8 py-4 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-lg rounded-xl shadow-lg transition-all active:scale-95"
+            >
+              🔊 AKTIFKAN SUARA
+            </button>
+            <p className="text-xs text-slate-500 mt-4">
+              Atau tekan <kbd className="px-2 py-1 bg-slate-700 rounded text-slate-300">SPASI</kbd> di keyboard
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* ✅ HEADER */}
       {showHeader && (
         <header className="bg-slate-800 border-b-2 border-indigo-600 px-4 py-2 flex justify-between items-center shadow-lg">
           <div>
@@ -288,6 +378,7 @@ export function Display() {
                   const called = ruang.peserta.filter((p: any) => p.status === 'CALLED')
                   const allocated = ruang.peserta.filter((p: any) => p.status === 'ALLOCATED')
                   const isPaused = ruang.status === 'PAUSE'
+                  const isBlinking = blinkingRooms.has(ruang.id_ruang) // ✅ Cek apakah ruang ini sedang berkedip
                   
                   const judulRuang = ruang.nama_ruang && ruang.nama_ruang.trim() !== '' 
                     ? ruang.nama_ruang 
@@ -297,9 +388,11 @@ export function Display() {
                     <div 
                       key={ruang.id_ruang} 
                       className={`rounded-xl p-3 border flex flex-col shadow-lg transition-all duration-300 relative min-h-[200px] ${
-                        isPaused 
-                          ? 'bg-slate-800/50 border-slate-600 opacity-60 grayscale' 
-                          : 'bg-slate-800 border-slate-700'
+                        isBlinking 
+                          ? 'animate-blink border-yellow-400' // ✅ Class berkedip
+                          : isPaused 
+                            ? 'bg-slate-800/50 border-slate-600 opacity-60 grayscale' 
+                            : 'bg-slate-800 border-slate-700'
                       }`}
                     >
                       <div className={`absolute top-0 right-0 px-2 py-1 rounded-bl-lg text-xs font-bold ${
@@ -312,7 +405,9 @@ export function Display() {
                       </div>
 
                       <div className="mb-2 border-b border-slate-700 pb-2">
-                        <h2 className="text-xl font-bold text-white leading-tight">{judulRuang}</h2>
+                        <h2 className={`text-xl font-bold leading-tight ${isBlinking ? 'text-yellow-400' : 'text-white'}`}>
+                          {judulRuang}
+                        </h2>
                       </div>
 
                       {called.length > 0 && (
@@ -347,7 +442,7 @@ export function Display() {
                 })
               )}
 
-              {/* === KOLOM TUNDA (bisa di-hide dengan tekan T) === */}
+              {/* === KOLOM TUNDA === */}
               {showTunda && (
                 <div className="rounded-xl p-3 border border-emerald-700 bg-slate-800 flex flex-col shadow-lg relative min-h-[200px]">
                   <div className="absolute top-0 right-0 px-2 py-1 rounded-bl-lg text-xs font-bold bg-emerald-600 text-white">
@@ -390,6 +485,23 @@ export function Display() {
       <style>{`
         @keyframes marquee { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
         .animate-marquee { animation: marquee 30s linear infinite; }
+        
+        /* ✅ ANIMASI BERKEDIP untuk ruang yang berubah */
+        @keyframes blink {
+          0%, 100% { 
+            border-color: #eab308; 
+            box-shadow: 0 0 20px rgba(234, 179, 8, 0.6), 0 0 40px rgba(234, 179, 8, 0.3);
+            background-color: rgba(234, 179, 8, 0.1);
+          }
+          50% { 
+            border-color: transparent; 
+            box-shadow: none;
+            background-color: rgba(30, 41, 59, 1);
+          }
+        }
+        .animate-blink {
+          animation: blink 0.5s ease-in-out 5;
+        }
       `}</style>
     </div>
   )
