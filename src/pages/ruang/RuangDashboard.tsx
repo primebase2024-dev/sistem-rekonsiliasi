@@ -3,15 +3,18 @@ import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
 import { useNavigate } from 'react-router-dom'
 
+// ✅ ARSITEKTUR: Ruang adalah aset Tenant (tidak terikat Sesi)
 interface Ruang {
   id_ruang: string
   nomor_ruang: number
   nama_ruang: string
   romo_nama: string
   status: string
-  id_sesi: string
-  kapasitas_tunggu: number
   is_priority_room: boolean
+  // id_sesi ini hanya kita inject di frontend sebagai "Sesi Aktif Saat Ini"
+  // untuk keperluan alokasi peserta
+  id_sesi: string 
+  kapasitas_tunggu: number
 }
 
 interface Peserta {
@@ -41,7 +44,7 @@ export function RuangDashboard() {
   const [servingPeserta, setServingPeserta] = useState<Peserta | null>(null)
   const [deferredList, setDeferredList] = useState<Peserta[]>([])
 
-  // State untuk Sesi Aktif
+  // State untuk Sesi Aktif (Context)
   const [currentSesiId, setCurrentSesiId] = useState<string>('')
   const [kapasitasTunggu, setKapasitasTunggu] = useState<number>(5)
 
@@ -70,8 +73,8 @@ export function RuangDashboard() {
   }
 
   useEffect(() => { 
-    fetchOpenSesi() // 1. Cari sesi dulu
-    fetchRuang()    // 2. Baru ambil ruang
+    fetchOpenSesi() // 1. Ambil Sesi yang sedang OPEN (Context)
+    fetchRuang()    // 2. Ambil Ruang berdasarkan Tenant (Aset)
     const channel = setupRealtime()
     return () => { supabase.removeChannel(channel) }
   }, [])
@@ -87,7 +90,7 @@ export function RuangDashboard() {
     }
   }, [selectedRuangId, ruangList])
 
-  // ✅ FUNGSI BARU: Ambil Sesi yang OPEN
+  // ✅ FUNGSI 1: Ambil Sesi yang OPEN (Hanya untuk context alokasi)
   async function fetchOpenSesi() {
     let query = supabase
       .from('rekonsiliasi_sesi')
@@ -106,10 +109,11 @@ export function RuangDashboard() {
     }
   }
 
-  // ✅ PERBAIKAN: Ambil semua ruang tenant, tidak peduli id_sesi null
+  // ✅ FUNGSI 2: Ambil Ruang murni berdasarkan Tenant (Tanpa join sesi)
   async function fetchRuang() {
     setLoading(true)
     
+    // Query murni aset ruang milik tenant
     let query = supabase
       .from('rekonsiliasi_ruang')
       .select('id_ruang, nomor_ruang, nama_ruang, romo_nama, status, is_priority_room')
@@ -122,7 +126,8 @@ export function RuangDashboard() {
     const { data, error } = await query
 
     if (!error && data) {
-      // Gabungkan data ruang dengan Sesi Aktif yang sudah kita ambil
+      // Mapping data: kita inject currentSesiId & kapasitasTunggu 
+      // agar komponen di bawahnya mudah mengakses context sesi aktif
       const flattened = data.map((item: any) => ({
         id_ruang: item.id_ruang, 
         nomor_ruang: item.nomor_ruang, 
@@ -130,9 +135,8 @@ export function RuangDashboard() {
         romo_nama: item.romo_nama, 
         status: item.status, 
         is_priority_room: item.is_priority_room || false,
-        // Paksa pakai Sesi Aktif & Kapasitas Global
-        id_sesi: currentSesiId, 
-        kapasitas_tunggu: kapasitasTunggu 
+        id_sesi: currentSesiId, // Inject context sesi aktif
+        kapasitas_tunggu: kapasitasTunggu // Inject kapasitas global sesi
       }))
       setRuangList(flattened)
     }
@@ -142,10 +146,12 @@ export function RuangDashboard() {
   async function fetchCounters(id_sesi: string, id_ruang: string) {
     const tenantId = profile?.tenant_id
 
+    // WAITING dihitung per Sesi (karena antrian waiting adalah pool sesi)
     let wQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_sesi', id_sesi).eq('status', 'WAITING')
     if (tenantId) wQ = wQ.eq('tenant_id', tenantId)
     const { count: waiting } = await wQ
 
+    // Status lain dihitung per Ruang
     let aQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_ruang', id_ruang).in('status', ['ALLOCATED', 'CALLED'])
     if (tenantId) aQ = aQ.eq('tenant_id', tenantId)
     const { count: allocated } = await aQ
@@ -195,6 +201,7 @@ export function RuangDashboard() {
     setDeferredList(deferData || [])
   }
 
+  // ✅ LOGIKA ALOKASI: Mengambil peserta dari Sesi Aktif, memasukkan ke Ruang (Aset Tenant)
   async function handleNextAllocated() {
     if (!selectedRuang) return
     setAllocating(true)
@@ -220,18 +227,22 @@ export function RuangDashboard() {
 
       const isPriorityRoom = selectedRuang.is_priority_room === true
 
+      // Cari peserta WAITING di SESI AKTIF
       let query = supabase
         .from('rekonsiliasi_peserta')
         .select('id_peserta, is_priority, nomor_antrian')
-        .eq('id_sesi', selectedRuang.id_sesi)
+        .eq('id_sesi', selectedRuang.id_sesi) // Pakai sesi aktif
         .eq('status', 'WAITING')
 
       if (tenantId) query = query.eq('tenant_id', tenantId)
 
+      // Filter Logika Prioritas vs Umum
       if (!isPriorityRoom) {
+        // Ruang Reguler: HANYA ambil A (exclude P)
         query = query.not('is_priority', 'is', true)
       }
       
+      // Urutan: Prioritas (P/true) selalu di atas, baru Umum (A/false)
       query = query
         .order('is_priority', { ascending: false })
         .order('nomor_antrian', { ascending: true })
@@ -245,6 +256,7 @@ export function RuangDashboard() {
         return
       }
 
+      // Pindahkan peserta ke Ruang (Aset Tenant)
       const idsToAllocate = candidates.map(c => c.id_peserta)
       const { error: updateError } = await supabase
         .from('rekonsiliasi_peserta')
