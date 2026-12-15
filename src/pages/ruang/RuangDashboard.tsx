@@ -87,7 +87,7 @@ export function RuangDashboard() {
   async function fetchRuang() {
     setLoading(true)
     
-    // 1. Ambil Sesi yang OPEN terlebih dahulu
+    // 1. Ambil Sesi yang OPEN terlebih dahulu untuk menghindari race condition
     let sesiQuery = supabase
       .from('rekonsiliasi_sesi')
       .select('id_sesi, kapasitas_tunggu')
@@ -104,7 +104,7 @@ export function RuangDashboard() {
 
     setCurrentSesiId(activeSesiId)
 
-    // 2. Baru ambil data Ruang
+    // 2. Baru ambil data Ruang (Aset Tenant)
     let query = supabase
       .from('rekonsiliasi_ruang')
       .select('id_ruang, nomor_ruang, nama_ruang, romo_nama, status, is_priority_room')
@@ -216,6 +216,7 @@ export function RuangDashboard() {
 
       if (tenantId) query = query.eq('tenant_id', tenantId)
 
+      // Ruang Reguler HANYA ambil A (False atau Null)
       if (!isPriorityRoom) {
         query = query.or('is_priority.eq.false,is_priority.is.null')
       }
@@ -246,6 +247,27 @@ export function RuangDashboard() {
       alert('Gagal alokasi: ' + (err.message || err)) 
     } finally { 
       setAllocating(false) 
+    }
+  }
+
+  // ✅ FITUR BARU: Kembalikan peserta ke WAITING jika salah alokasi
+  async function handleBatalAlokasi(peserta: Peserta) {
+    if (!selectedRuang) return
+    if (!confirm(`Kembalikan ${formatNomor(peserta.nomor_antrian, peserta.prefix)} ke antrian WAITING?`)) return
+    
+    setProcessing(true)
+    try {
+      const { error } = await supabase
+        .from('rekonsiliasi_peserta')
+        .update({ status: 'WAITING', id_ruang: null })
+        .eq('id_peserta', peserta.id_peserta)
+
+      if (error) throw error
+      refreshData()
+    } catch (err: any) {
+      alert('Gagal: ' + (err.message || err))
+    } finally {
+      setProcessing(false)
     }
   }
 
@@ -438,6 +460,16 @@ export function RuangDashboard() {
                               <button onClick={() => handleCall(p)} disabled={processing} className="px-3 py-2 bg-yellow-500 hover:bg-yellow-600 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm">PANGGIL</button>
                             )}
                             <button onClick={() => handleDefer(p)} disabled={processing} className="px-3 py-2 bg-red-500 hover:bg-red-600 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm">TUNDA</button>
+                            
+                            {/* ✅ TOMBOL BARU: BATAL ALOKASI */}
+                            <button 
+                              onClick={() => handleBatalAlokasi(p)} 
+                              disabled={processing} 
+                              className="px-3 py-2 bg-gray-500 hover:bg-gray-600 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm"
+                              title="Kembalikan ke antrian utama (WAITING)"
+                            >
+                              ↩ BATAL
+                            </button>
                           </div>
                         </div>
                       ))}
