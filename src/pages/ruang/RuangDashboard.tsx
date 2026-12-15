@@ -10,8 +10,6 @@ interface Ruang {
   romo_nama: string
   status: string
   id_sesi: string
-  sesi_nama: string
-  nama_paroki: string
   kapasitas_tunggu: number
   is_priority_room: boolean
 }
@@ -43,6 +41,10 @@ export function RuangDashboard() {
   const [servingPeserta, setServingPeserta] = useState<Peserta | null>(null)
   const [deferredList, setDeferredList] = useState<Peserta[]>([])
 
+  // State untuk Sesi Aktif
+  const [currentSesiId, setCurrentSesiId] = useState<string>('')
+  const [kapasitasTunggu, setKapasitasTunggu] = useState<number>(5)
+
   const selectedRuangRef = useRef<Ruang | null>(null)
 
   useEffect(() => {
@@ -68,7 +70,8 @@ export function RuangDashboard() {
   }
 
   useEffect(() => { 
-    fetchRuang()
+    fetchOpenSesi() // 1. Cari sesi dulu
+    fetchRuang()    // 2. Baru ambil ruang
     const channel = setupRealtime()
     return () => { supabase.removeChannel(channel) }
   }, [])
@@ -84,13 +87,33 @@ export function RuangDashboard() {
     }
   }, [selectedRuangId, ruangList])
 
+  // ✅ FUNGSI BARU: Ambil Sesi yang OPEN
+  async function fetchOpenSesi() {
+    let query = supabase
+      .from('rekonsiliasi_sesi')
+      .select('id_sesi, kapasitas_tunggu')
+      .eq('status', 'OPEN')
+
+    if (profile?.tenant_id) {
+      query = query.eq('tenant_id', profile.tenant_id)
+    }
+
+    const { data } = await query.single()
+    
+    if (data) {
+      setCurrentSesiId(data.id_sesi)
+      setKapasitasTunggu(data.kapasitas_tunggu || 5)
+    }
+  }
+
+  // ✅ PERBAIKAN: Ambil semua ruang tenant, tidak peduli id_sesi null
   async function fetchRuang() {
     setLoading(true)
     
     let query = supabase
       .from('rekonsiliasi_ruang')
-      .select(`id_ruang, nomor_ruang, nama_ruang, romo_nama, status, id_sesi, is_priority_room, rekonsiliasi_sesi!inner (sesi, kapasitas_tunggu, rekonsiliasi_pekan (nama_paroki))`)
-      .eq('rekonsiliasi_sesi.status', 'OPEN')
+      .select('id_ruang, nomor_ruang, nama_ruang, romo_nama, status, is_priority_room')
+      .in('status', ['READY', 'SERVING', 'PAUSE'])
 
     if (profile?.tenant_id) {
       query = query.eq('tenant_id', profile.tenant_id)
@@ -99,24 +122,23 @@ export function RuangDashboard() {
     const { data, error } = await query
 
     if (!error && data) {
+      // Gabungkan data ruang dengan Sesi Aktif yang sudah kita ambil
       const flattened = data.map((item: any) => ({
         id_ruang: item.id_ruang, 
         nomor_ruang: item.nomor_ruang, 
         nama_ruang: item.nama_ruang,
         romo_nama: item.romo_nama, 
         status: item.status, 
-        id_sesi: item.id_sesi,
         is_priority_room: item.is_priority_room || false,
-        sesi_nama: item.rekonsiliasi_sesi?.sesi, 
-        nama_paroki: item.rekonsiliasi_pekan?.[0]?.nama_paroki || 'Paroki',
-        kapasitas_tunggu: item.rekonsiliasi_sesi?.kapasitas_tunggu || 5
+        // Paksa pakai Sesi Aktif & Kapasitas Global
+        id_sesi: currentSesiId, 
+        kapasitas_tunggu: kapasitasTunggu 
       }))
       setRuangList(flattened)
     }
     setLoading(false)
   }
 
-  // ✅ FIX: Hapus .clone(), buat query terpisah untuk setiap counter
   async function fetchCounters(id_sesi: string, id_ruang: string) {
     const tenantId = profile?.tenant_id
 
@@ -173,7 +195,6 @@ export function RuangDashboard() {
     setDeferredList(deferData || [])
   }
 
-  // ✅ PERBAIKAN LOGIKA ALOKASI (Prioritas vs Umum)
   async function handleNextAllocated() {
     if (!selectedRuang) return
     setAllocating(true)
@@ -207,12 +228,10 @@ export function RuangDashboard() {
 
       if (tenantId) query = query.eq('tenant_id', tenantId)
 
-      // Ruang Reguler: HANYA ambil A (exclude P)
       if (!isPriorityRoom) {
         query = query.not('is_priority', 'is', true)
       }
       
-      // Urutan: Prioritas (P/true) selalu di atas, baru Umum (A/false)
       query = query
         .order('is_priority', { ascending: false })
         .order('nomor_antrian', { ascending: true })
@@ -401,6 +420,12 @@ export function RuangDashboard() {
       </header>
 
       <main className="flex-1 p-4 max-w-4xl mx-auto w-full space-y-6">
+        {!currentSesiId && (
+          <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded">
+            ⚠️ Tidak ada Sesi yang berstatus OPEN. Hubungi Admin untuk membuka sesi terlebih dahulu.
+          </div>
+        )}
+
         <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-200">
           <label className="block text-sm font-medium text-gray-700 mb-2">Pilih Ruang Anda:</label>
           <select 
@@ -411,13 +436,13 @@ export function RuangDashboard() {
             <option value="">-- Pilih Ruang --</option>
             {ruangList.map((r) => (
               <option key={r.id_ruang} value={r.id_ruang}>
-                Ruang {r.nomor_ruang} ({r.nama_ruang}) - {r.nama_paroki} | {r.sesi_nama} | {r.is_priority_room ? '⭐ PRIORITAS' : 'REGULER'} | {r.status}
+                Ruang {r.nomor_ruang} ({r.nama_ruang}) - {r.is_priority_room ? '⭐ PRIORITAS' : 'REGULER'} | {r.status}
               </option>
             ))}
           </select>
         </div>
 
-        {selectedRuang && (
+        {selectedRuang && currentSesiId && (
           <>
             <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
               <CounterCard label="WAITING" value={counters.waiting} color="gray" />
