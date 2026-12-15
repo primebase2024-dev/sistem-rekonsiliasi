@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { supabase } from '../lib/supabase'
 import { useAuth } from '../contexts/AuthContext'
 import { useSearchParams } from 'react-router-dom'
@@ -18,6 +18,19 @@ interface Ruang {
   nama_ruang: string
   status: string
   peserta: Peserta[]
+}
+
+// ✅ FUNGSI BUNYI NOTIFIKASI
+function playSound(filename: string, volume: number = 0.3) {
+  try {
+    const audio = new Audio(`/${filename}`)
+    audio.volume = volume
+    audio.play().catch(err => {
+      console.log('Audio play failed:', err)
+    })
+  } catch (err) {
+    console.log('Audio error:', err)
+  }
 }
 
 export function Display() {
@@ -41,7 +54,10 @@ export function Display() {
     return saved !== 'false'
   })
 
-  // Simpan ke localStorage
+  // ✅ TRACKING: Simpan peserta CALLED & ALLOCATED sebelumnya
+  const previousCalledRef = useRef<Set<string>>(new Set())
+  const previousAllocatedRef = useRef<Set<string>>(new Set())
+
   useEffect(() => { localStorage.setItem('display_show_header', String(showHeader)) }, [showHeader])
   useEffect(() => { localStorage.setItem('display_show_tunda', String(showTunda)) }, [showTunda])
 
@@ -87,6 +103,8 @@ export function Display() {
     if (sesiData && sesiData.length > 1) {
       setErrorMessage("⚠️ PERINGATAN: Ditemukan lebih dari 1 Sesi berstatus OPEN.")
       setRuangList([]); setDeferredList([]); setTotalWaiting(0)
+      previousCalledRef.current = new Set()
+      previousAllocatedRef.current = new Set()
       return
     }
 
@@ -150,14 +168,61 @@ export function Display() {
           peserta: (pesertaData || []).filter((p: any) => p.id_ruang === r.id_ruang)
         }))
 
+        // ✅ DETEKSI PESERTA CALLED BARU
+        const currentCalled = new Set<string>()
+        const currentAllocated = new Set<string>()
+        
+        pesertaData?.forEach((p: any) => {
+          if (p.status === 'CALLED') currentCalled.add(p.id_peserta)
+          if (p.status === 'ALLOCATED') currentAllocated.add(p.id_peserta)
+        })
+
+        const prevCalled = previousCalledRef.current
+        const prevAllocated = previousAllocatedRef.current
+
+        let hasNewCalled = false
+        let hasNewAllocated = false
+
+        // Cek CALLED baru (yang belum ada di previous)
+        currentCalled.forEach(id => {
+          if (!prevCalled.has(id)) hasNewCalled = true
+        })
+
+        // Cek ALLOCATED baru (yang belum ada di previous)
+        currentAllocated.forEach(id => {
+          if (!prevAllocated.has(id)) hasNewAllocated = true
+        })
+
+        // Update ref untuk cycle berikutnya
+        previousCalledRef.current = currentCalled
+        previousAllocatedRef.current = currentAllocated
+
+        // ✅ BUNYI: Prioritaskan CALLED (lebih penting untuk umat)
+        // Kalau ada CALLED baru → elevator.mp3
+        // Kalau hanya ada ALLOCATED baru → dragon.mp3
+        // Kalau ada keduanya → elevator.mp3 (karena lebih urgent)
+        const isInitialLoad = prevCalled.size === 0 && prevAllocated.size === 0
+
+        if (!isInitialLoad) {
+          if (hasNewCalled) {
+            playSound('elevator.mp3', 0.4)
+          } else if (hasNewAllocated) {
+            playSound('dragon.mp3', 0.3)
+          }
+        }
+
         setRuangList(mappedRuang)
         setDeferredList(deferData || [])
       } else {
         setRuangList([]); setDeferredList([])
+        previousCalledRef.current = new Set()
+        previousAllocatedRef.current = new Set()
       }
     } else {
       setInfoSesi({ nama_paroki: 'Belum Ada Sesi', sesi: '', hari: '', tanggal: '', jam_mulai: '', jam_selesai: '' })
       setTotalWaiting(0); setRuangList([]); setDeferredList([])
+      previousCalledRef.current = new Set()
+      previousAllocatedRef.current = new Set()
     }
   }
 
@@ -224,7 +289,6 @@ export function Display() {
                   const allocated = ruang.peserta.filter((p: any) => p.status === 'ALLOCATED')
                   const isPaused = ruang.status === 'PAUSE'
                   
-                  // ✅ HANYA NAMA RUANG (nomor_ruang untuk sistem saja)
                   const judulRuang = ruang.nama_ruang && ruang.nama_ruang.trim() !== '' 
                     ? ruang.nama_ruang 
                     : `RUANG ${ruang.nomor_ruang}`
@@ -247,7 +311,6 @@ export function Display() {
                         {ruang.status}
                       </div>
 
-                      {/* ✅ HANYA NAMA RUANG */}
                       <div className="mb-2 border-b border-slate-700 pb-2">
                         <h2 className="text-xl font-bold text-white leading-tight">{judulRuang}</h2>
                       </div>
@@ -257,7 +320,7 @@ export function Display() {
                           <p className="text-base text-yellow-400 uppercase mb-2 font-bold tracking-wider">DIPANGGIL</p>
                           <div className="flex flex-wrap gap-1">
                             {called.map((p: any) => (
-                              <span key={p.id_peserta} className="text-3xl font-bold text-yellow-400 bg-yellow-900/30 border-2 border-yellow-600 px-3 py-1 rounded">
+                              <span key={p.id_peserta} className="text-3xl font-bold text-yellow-400 bg-yellow-900/30 border-2 border-yellow-600 px-3 py-1 rounded animate-pulse">
                                 {formatNomor(p)}
                               </span>
                             ))}
