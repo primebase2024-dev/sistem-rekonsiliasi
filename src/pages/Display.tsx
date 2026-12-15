@@ -34,16 +34,26 @@ export function Display() {
   // ✅ STATE INTERAKTIF (persisten via localStorage)
   const [showHeader, setShowHeader] = useState<boolean>(() => {
     const saved = localStorage.getItem('display_show_header')
-    return saved !== 'false' // default true
+    return saved !== 'false'
   })
   const [showTunda, setShowTunda] = useState<boolean>(() => {
     const saved = localStorage.getItem('display_show_tunda')
-    return saved !== 'false' // default true
+    return saved !== 'false'
   })
 
-  // Simpan ke localStorage saat berubah
+  // Simpan ke localStorage
   useEffect(() => { localStorage.setItem('display_show_header', String(showHeader)) }, [showHeader])
   useEffect(() => { localStorage.setItem('display_show_tunda', String(showTunda)) }, [showTunda])
+
+  // ✅ KEYBOARD SHORTCUT: H = Header, T = Tunda
+  useEffect(() => {
+    const handleKeyPress = (e: KeyboardEvent) => {
+      if (e.key === 'h' || e.key === 'H') setShowHeader(prev => !prev)
+      if (e.key === 't' || e.key === 'T') setShowTunda(prev => !prev)
+    }
+    window.addEventListener('keydown', handleKeyPress)
+    return () => window.removeEventListener('keydown', handleKeyPress)
+  }, [])
 
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 1000)
@@ -61,7 +71,7 @@ export function Display() {
     const currentTenantId = profile?.tenant_id || searchParams.get('tenant_id')
 
     if (!currentTenantId) {
-      setErrorMessage("Akses Ditolak: Tidak ada ID Paroki. Silakan Login atau gunakan URL dengan parameter ?tenant_id=")
+      setErrorMessage("Akses Ditolak: Tidak ada ID Paroki.")
       return
     }
 
@@ -75,7 +85,7 @@ export function Display() {
     if (error) { console.error("Error fetching sesi:", error); return }
 
     if (sesiData && sesiData.length > 1) {
-      setErrorMessage("⚠️ PERINGATAN: Ditemukan lebih dari 1 Sesi berstatus OPEN. Harap nonaktifkan (CLOSE) salah satu sesi di menu Admin.")
+      setErrorMessage("⚠️ PERINGATAN: Ditemukan lebih dari 1 Sesi berstatus OPEN.")
       setRuangList([]); setDeferredList([]); setTotalWaiting(0)
       return
     }
@@ -164,30 +174,9 @@ export function Display() {
   return (
     <div className="min-h-screen bg-slate-900 text-white flex flex-col overflow-hidden font-sans relative">
       
-      {/* ✅ FLOATING RESTORE BUTTON (muncul saat header di-hide) */}
-      {!showHeader && (
-        <button
-          onClick={() => setShowHeader(true)}
-          className="fixed top-3 right-3 z-50 bg-slate-800/90 hover:bg-slate-700 border border-slate-600 text-white px-3 py-2 rounded-lg shadow-2xl transition-all flex items-center gap-2 text-sm font-medium backdrop-blur-sm"
-          title="Tampilkan kembali header"
-        >
-          <span>👁</span>
-          <span>Tampilkan Info</span>
-        </button>
-      )}
-
-      {/* ✅ HEADER (bisa di-hide) */}
+      {/* ✅ HEADER (bisa di-hide dengan tekan H) */}
       {showHeader && (
-        <header className="bg-slate-800 border-b-2 border-indigo-600 px-4 py-2 flex justify-between items-center shadow-lg relative">
-          {/* Tombol X untuk hide header */}
-          <button
-            onClick={() => setShowHeader(false)}
-            className="absolute top-2 right-2 w-7 h-7 flex items-center justify-center bg-slate-700/50 hover:bg-red-600 text-slate-400 hover:text-white rounded-full transition-all opacity-40 hover:opacity-100 text-sm font-bold"
-            title="Sembunyikan header (tekan tombol mata di pojok untuk kembalikan)"
-          >
-            ✕
-          </button>
-
+        <header className="bg-slate-800 border-b-2 border-indigo-600 px-4 py-2 flex justify-between items-center shadow-lg">
           <div>
             <h1 className="text-2xl font-bold text-indigo-400">SISTEM ANTRIAN REKONSILIASI</h1>
             <p className="text-sm text-slate-300">{infoSesi.nama_paroki} • {infoSesi.sesi}</p>
@@ -209,7 +198,7 @@ export function Display() {
         </header>
       )}
 
-      {/* MAIN CONTENT - otomatis expand saat header di-hide */}
+      {/* MAIN CONTENT */}
       <main className="flex-1 p-3 flex gap-3 overflow-hidden relative">
         {errorMessage && (
           <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-900/95 backdrop-blur-sm p-8">
@@ -235,7 +224,7 @@ export function Display() {
                   const allocated = ruang.peserta.filter((p: any) => p.status === 'ALLOCATED')
                   const isPaused = ruang.status === 'PAUSE'
                   
-                  // ✅ Hanya nama_ruang yang tampil, nomor_ruang untuk sistem saja
+                  // ✅ HANYA NAMA RUANG (nomor_ruang untuk sistem saja)
                   const judulRuang = ruang.nama_ruang && ruang.nama_ruang.trim() !== '' 
                     ? ruang.nama_ruang 
                     : `RUANG ${ruang.nomor_ruang}`
@@ -258,7 +247,7 @@ export function Display() {
                         {ruang.status}
                       </div>
 
-                      {/* ✅ HANYA NAMA RUANG (besar & dominan) */}
+                      {/* ✅ HANYA NAMA RUANG */}
                       <div className="mb-2 border-b border-slate-700 pb-2">
                         <h2 className="text-xl font-bold text-white leading-tight">{judulRuang}</h2>
                       </div>
@@ -295,18 +284,9 @@ export function Display() {
                 })
               )}
 
-              {/* === KOLOM TUNDA (bisa di-hide) === */}
+              {/* === KOLOM TUNDA (bisa di-hide dengan tekan T) === */}
               {showTunda && (
                 <div className="rounded-xl p-3 border border-emerald-700 bg-slate-800 flex flex-col shadow-lg relative min-h-[200px]">
-                  {/* Tombol X untuk hide kotak Tunda */}
-                  <button
-                    onClick={() => setShowTunda(false)}
-                    className="absolute top-0 left-0 w-7 h-7 flex items-center justify-center bg-slate-700/50 hover:bg-red-600 text-slate-400 hover:text-white rounded-br-lg transition-all opacity-40 hover:opacity-100 text-sm font-bold z-10"
-                    title="Sembunyikan kotak Tunda"
-                  >
-                    ✕
-                  </button>
-
                   <div className="absolute top-0 right-0 px-2 py-1 rounded-bl-lg text-xs font-bold bg-emerald-600 text-white">
                     ✅ TUNDA
                   </div>
@@ -327,40 +307,6 @@ export function Display() {
                           <span className="text-3xl font-bold text-emerald-400">{formatNomor(p)}</span>
                         </div>
                       ))
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {/* ✅ Tombol restore Tunda (muncul saat Tunda di-hide) */}
-              {/* ✅ Tombol restore Tunda (muncul saat Tunda di-hide) */}
-              {/* ✅ FLOATING SETTINGS MENU - Satu tombol, 2 pilihan */}
-              {(!showHeader || !showTunda) && (
-                <div className="fixed top-3 right-3 z-50 group">
-                  {/* Tombol Settings (selalu terlihat saat ada yang di-hide) */}
-                  <button className="w-10 h-10 flex items-center justify-center bg-slate-800/50 hover:bg-slate-700/80 border border-slate-600/50 hover:border-slate-500 text-slate-400/50 hover:text-white rounded-full transition-all backdrop-blur-sm text-lg">
-                    ⚙️
-                  </button>
-
-                  {/* Menu dropdown (muncul saat hover) */}
-                  <div className="absolute top-12 right-0 bg-slate-800/95 border border-slate-600 rounded-lg shadow-2xl p-2 min-w-[180px] opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all duration-200">
-                    {!showHeader && (
-                      <button
-                        onClick={() => setShowHeader(true)}
-                        className="w-full text-left px-3 py-2 text-slate-300 hover:bg-slate-700 hover:text-white rounded transition-colors text-sm flex items-center gap-2"
-                      >
-                        <span>👁</span>
-                        <span>Tampilkan Info</span>
-                      </button>
-                    )}
-                    {!showTunda && (
-                      <button
-                        onClick={() => setShowTunda(true)}
-                        className="w-full text-left px-3 py-2 text-slate-300 hover:bg-slate-700 hover:text-white rounded transition-colors text-sm flex items-center gap-2"
-                      >
-                        <span>👁</span>
-                        <span>Tampilkan Tunda</span>
-                      </button>
                     )}
                   </div>
                 </div>
