@@ -334,14 +334,31 @@ export function Display() {
 
               {/* ✅ Tombol restore Tunda (muncul saat Tunda di-hide) */}
               {/* ✅ Tombol restore Tunda (muncul saat Tunda di-hide) */}
-              {!showTunda && (
-                <button
-                  onClick={() => setShowTunda(true)}
-                  className="fixed top-20 right-3 z-50 bg-emerald-600/20 hover:bg-emerald-600 text-emerald-400 hover:text-white px-3 py-2 rounded-lg transition-all opacity-0 hover:opacity-100 text-sm font-medium backdrop-blur-sm border border-emerald-600/30"
-                  title="Tampilkan kembali kotak Tunda"
-                >
-                  👁 Tunda
-                </button>
+              {/* ✅ FLOATING RESTORE BUTTONS - Hanya icon mata transparan */}
+              {(!showHeader || !showTunda) && (
+                <div className="fixed top-3 right-3 z-50 flex flex-col gap-2">
+                  {/* Tombol Tampilkan Header */}
+                  {!showHeader && (
+                    <button
+                      onClick={() => setShowHeader(true)}
+                      className="w-10 h-10 flex items-center justify-center bg-slate-800/30 hover:bg-slate-700/80 border border-slate-600/30 hover:border-slate-500 text-slate-400/30 hover:text-white rounded-full transition-all opacity-0 hover:opacity-100 backdrop-blur-sm text-lg"
+                      title="Tampilkan Info Sesi"
+                    >
+                      👁
+                    </button>
+                  )}
+
+                  {/* Tombol Tampilkan Tunda */}
+                  {!showTunda && (
+                    <button
+                      onClick={() => setShowTunda(true)}
+                      className="w-10 h-10 flex items-center justify-center bg-emerald-800/30 hover:bg-emerald-700/80 border border-emerald-600/30 hover:border-emerald-500 text-emerald-400/30 hover:text-white rounded-full transition-all opacity-0 hover:opacity-100 backdrop-blur-sm text-lg"
+                      title="Tampilkan Kotak Tunda"
+                    >
+                      👁
+                    </button>
+                  )}
+                </div>
               )}
 
             </div>
