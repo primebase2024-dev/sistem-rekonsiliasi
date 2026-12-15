@@ -23,6 +23,9 @@ interface Peserta {
   deferred_ready?: boolean
 }
 
+// ⚠️ PENTING: Sesuaikan nomor ruang yang bertipe PRIORITAS di sini
+const PRIORITY_ROOM_NUMBERS = [1, 2]; 
+
 export function RuangDashboard() {
   const { profile, signOut } = useAuth()
   const navigate = useNavigate()
@@ -156,17 +159,65 @@ export function RuangDashboard() {
     setDeferredList(deferData || [])
   }
 
+  // ✅ PERBAIKAN: Alokasi dilakukan langsung dari Frontend (Tanpa RPC Database)
   async function handleNextAllocated() {
-    if (!selectedRuang) return
+    if (!selectedRuang || !currentSesiId) return
     setAllocating(true)
+    
     try {
-      const { data, error } = await supabase.rpc('rpc_allocate_batch', { 
-        p_id_ruang: selectedRuang.id_ruang, 
-        p_batch_size: selectedRuang.kapasitas_tunggu || 5 
-      })
-      if (error) throw error
-      if (data.success) refreshData()
-      else alert(data.message)
+      // 1. Hitung sisa slot di ruang ini
+      const { count: currentCount } = await supabase
+        .from('rekonsiliasi_peserta')
+        .select('*', { count: 'exact', head: true })
+        .eq('id_ruang', selectedRuang.id_ruang)
+        .in('status', ['ALLOCATED', 'CALLED', 'SERVING'])
+
+      const slotsAvailable = (selectedRuang.kapasitas_tunggu || 5) - (currentCount || 0)
+      if (slotsAvailable <= 0) {
+        alert('Ruang sudah penuh! Selesaikan peserta yang ada terlebih dahulu.')
+        return
+      }
+
+      // 2. Cek apakah ruang ini Prioritas atau Reguler
+      const isPriorityRoom = PRIORITY_ROOM_NUMBERS.includes(selectedRuang.nomor_ruang)
+
+      // 3. Siapkan Query untuk mencari calon peserta
+      let query = supabase
+        .from('rekonsiliasi_peserta')
+        .select('id_peserta, is_priority, nomor_antrian')
+        .eq('id_sesi', currentSesiId)
+        .eq('status', 'WAITING')
+
+      // FILTER PENTING:
+      if (!isPriorityRoom) {
+        // Ruang Reguler HANYA boleh mengambil antrian A (is_priority = false atau null)
+        query = query.or('is_priority.eq.false,is_priority.is.null')
+      }
+      
+      // Urutkan: Prioritas (P) di atas, lalu berdasarkan nomor antrian
+      query = query
+        .order('is_priority', { ascending: false }) 
+        .order('nomor_antrian', { ascending: true }) 
+        .limit(slotsAvailable)
+
+      const { data: candidates, error: fetchError } = await query
+      if (fetchError) throw fetchError
+
+      if (!candidates || candidates.length === 0) {
+        alert(isPriorityRoom ? 'Tidak ada antrian tersisa.' : 'Tidak ada antrian Umum (A) tersisa untuk ruang Reguler ini.')
+        return
+      }
+
+      // 4. Update status peserta yang terpilih menjadi ALLOCATED
+      const idsToAllocate = candidates.map(c => c.id_peserta)
+      const { error: updateError } = await supabase
+        .from('rekonsiliasi_peserta')
+        .update({ status: 'ALLOCATED', id_ruang: selectedRuang.id_ruang })
+        .in('id_peserta', idsToAllocate)
+
+      if (updateError) throw updateError
+
+      refreshData()
     } catch (err: any) { 
       alert('Gagal alokasi: ' + (err.message || err)) 
     } finally { 
