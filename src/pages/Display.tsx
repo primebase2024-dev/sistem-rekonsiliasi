@@ -204,7 +204,6 @@ export function Display() {
 
         {!errorMessage && (
           <div className="flex-1 overflow-y-auto">
-            {/* GRID AUTO-FIT: Ruang + Tunda jadi 1 kesatuan */}
             <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3 auto-rows-fr">
               
               {/* === RUANG-RUANG === */}
@@ -218,10 +217,15 @@ export function Display() {
                   const allocated = ruang.peserta.filter((p: any) => p.status === 'ALLOCATED')
                   const isPaused = ruang.status === 'PAUSE'
                   
+                  // ✅ LOGIKA JUDUL: kalau nama_ruang kosong, "RUANG X" jadi judul utama
+                  const hasNamaRuang = ruang.nama_ruang && ruang.nama_ruang.trim() !== ''
+                  const judulUtama = hasNamaRuang ? ruang.nama_ruang : `RUANG ${ruang.nomor_ruang}`
+                  const subJudul = hasNamaRuang ? `RUANG ${ruang.nomor_ruang}` : null
+                  
                   return (
                     <div 
                       key={ruang.id_ruang} 
-                      className={`rounded-xl p-3 border flex flex-col shadow-lg transition-all duration-300 relative ${
+                      className={`rounded-xl p-3 border flex flex-col shadow-lg transition-all duration-300 relative min-h-[200px] ${
                         isPaused 
                           ? 'bg-slate-800/50 border-slate-600 opacity-60 grayscale' 
                           : 'bg-slate-800 border-slate-700'
@@ -236,9 +240,14 @@ export function Display() {
                         {ruang.status}
                       </div>
 
+                      {/* ✅ HEADER RUANG - JUJUR & KONSISTEN */}
                       <div className="mb-2 border-b border-slate-700 pb-2">
-                        <p className="text-sm font-medium text-slate-400">RUANG {ruang.nomor_ruang}</p>
-                        <h2 className="text-xl font-bold text-white">{ruang.nama_ruang}</h2>
+                        {/* Judul utama (nama ruang ATAU "RUANG X" kalau nama kosong) */}
+                        <h2 className="text-xl font-bold text-white leading-tight">{judulUtama}</h2>
+                        {/* Sub judul: "RUANG X" (hanya muncul kalau ada nama_ruang) */}
+                        {subJudul && (
+                          <p className="text-xl font-bold text-white mt-1">{subJudul}</p>
+                        )}
                       </div>
 
                       {called.length > 0 && (
@@ -273,15 +282,15 @@ export function Display() {
                 })
               )}
 
-              {/* === KOLOM TUNDA (SIAP) — SEKARANG DI DALAM GRID === */}
-              <div className="rounded-xl p-3 border border-emerald-700 bg-slate-800 flex flex-col shadow-lg relative">
+              {/* === KOLOM TUNDA (SIAP) === */}
+              <div className="rounded-xl p-3 border border-emerald-700 bg-slate-800 flex flex-col shadow-lg relative min-h-[200px]">
                 <div className="absolute top-0 right-0 px-2 py-1 rounded-bl-lg text-xs font-bold bg-emerald-600 text-white">
                   ✅ TUNDA
                 </div>
                 
                 <div className="mb-2 border-b border-slate-700 pb-2">
-                  <h2 className="text-sm font-medium text-slate-400">Tunda</h2>
-                  <p className="text-xl font-bold text-white">Hubungi Petugas Pintu</p>
+                  <h2 className="text-xl font-bold text-white">Hubungi Petugas Pintu</h2>
+                  <p className="text-xl font-bold text-white mt-1">TUNDA</p>
                 </div>
 
                 <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
