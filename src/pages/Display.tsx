@@ -20,18 +20,43 @@ interface Ruang {
   peserta: Peserta[]
 }
 
-// ✅ FUNGSI BUNYI NOTIFIKASI
-function playSound(filename: string, volume: number = 0.3, audioUnlocked: boolean = false): boolean {
-  if (!audioUnlocked) return false
+// ✅ FUNGSI BUNYI: Web Audio API (beep) - tidak perlu file MP3
+function playBeep(frequency: number = 800, duration: number = 200, volume: number = 0.3) {
   try {
-    const audio = new Audio(`/${filename}`)
-    audio.volume = volume
-    audio.play().catch(err => console.log('Audio play failed:', err))
-    return true
+    const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)()
+    const oscillator = audioContext.createOscillator()
+    const gainNode = audioContext.createGain()
+    
+    oscillator.connect(gainNode)
+    gainNode.connect(audioContext.destination)
+    
+    oscillator.frequency.value = frequency
+    gainNode.gain.value = volume
+    
+    oscillator.start()
+    setTimeout(() => {
+      oscillator.stop()
+      audioContext.close()
+    }, duration)
   } catch (err) {
-    console.log('Audio error:', err)
-    return false
+    console.log('Beep error:', err)
   }
+}
+
+// ✅ FUNGSI BUNYI: MP3 (kalau file ada)
+function playMP3(filename: string, volume: number = 0.3): Promise<boolean> {
+  return new Promise((resolve) => {
+    try {
+      const audio = new Audio(`/${filename}`)
+      audio.volume = volume
+      audio.oncanplaythrough = () => {
+        audio.play().then(() => resolve(true)).catch(() => resolve(false))
+      }
+      audio.onerror = () => resolve(false)
+    } catch (err) {
+      resolve(false)
+    }
+  })
 }
 
 export function Display() {
@@ -45,14 +70,10 @@ export function Display() {
   const [currentTime, setCurrentTime] = useState(new Date())
   const [errorMessage, setErrorMessage] = useState('')
 
-  // ✅ STATE: Audio unlock
-  const [audioUnlocked, setAudioUnlocked] = useState<boolean>(() => {
-    const saved = localStorage.getItem('display_audio_unlocked')
+  // ✅ STATE: Audio enabled (default false, user harus klik tombol)
+  const [audioEnabled, setAudioEnabled] = useState<boolean>(() => {
+    const saved = localStorage.getItem('display_audio_enabled')
     return saved === 'true'
-  })
-  const [showAudioPrompt, setShowAudioPrompt] = useState<boolean>(() => {
-    const saved = localStorage.getItem('display_audio_unlocked')
-    return saved !== 'true'
   })
 
   // ✅ STATE INTERAKTIF
@@ -65,59 +86,33 @@ export function Display() {
     return saved !== 'false'
   })
 
-  // ✅ STATE: Ruang yang sedang berkedip (karena ada perubahan)
+  // ✅ STATE: Ruang yang sedang berkedip
   const [blinkingRooms, setBlinkingRooms] = useState<Set<string>>(new Set())
 
   // ✅ TRACKING
   const previousCalledRef = useRef<Set<string>>(new Set())
   const previousAllocatedRef = useRef<Set<string>>(new Set())
-  const audioContextRef = useRef<AudioContext | null>(null)
 
   useEffect(() => { localStorage.setItem('display_show_header', String(showHeader)) }, [showHeader])
   useEffect(() => { localStorage.setItem('display_show_tunda', String(showTunda)) }, [showTunda])
-  useEffect(() => { localStorage.setItem('display_audio_unlocked', String(audioUnlocked)) }, [audioUnlocked])
-
-  // ✅ UNLOCK AUDIO
-  function unlockAudio() {
-    try {
-      if (!audioContextRef.current) {
-        audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)()
-      }
-      if (audioContextRef.current.state === 'suspended') {
-        audioContextRef.current.resume()
-      }
-      const testAudio = new Audio('/elevator.mp3')
-      testAudio.volume = 0.01
-      testAudio.play().then(() => {
-        setAudioUnlocked(true)
-        setShowAudioPrompt(false)
-        console.log('✅ Audio unlocked!')
-      }).catch(err => console.log('❌ Audio unlock failed:', err))
-    } catch (err) {
-      console.log('Audio unlock error:', err)
-    }
-  }
+  useEffect(() => { localStorage.setItem('display_audio_enabled', String(audioEnabled)) }, [audioEnabled])
 
   // ✅ KEYBOARD SHORTCUT
   useEffect(() => {
     const handleKeyPress = (e: KeyboardEvent) => {
       if (e.key === 'h' || e.key === 'H') setShowHeader(prev => !prev)
       if (e.key === 't' || e.key === 'T') setShowTunda(prev => !prev)
-      if (e.key === ' ' && !audioUnlocked) {
-        e.preventDefault()
-        unlockAudio()
-      }
     }
     window.addEventListener('keydown', handleKeyPress)
     return () => window.removeEventListener('keydown', handleKeyPress)
-  }, [audioUnlocked])
+  }, [])
 
   useEffect(() => {
     const timer = setInterval(() => setCurrentTime(new Date()), 1000)
     return () => clearInterval(timer)
   }, [])
 
-  // ✅ FUNGSI: Tambahkan ruang ke daftar berkedip, auto-clear setelah 2.5 detik
+  // ✅ FUNGSI: Tambahkan ruang ke daftar berkedip
   function triggerBlink(roomIds: string[]) {
     if (roomIds.length === 0) return
     
@@ -127,7 +122,6 @@ export function Display() {
       return newSet
     })
 
-    // Auto-clear setelah 2.5 detik (5x kedipan @ 0.5s)
     setTimeout(() => {
       setBlinkingRooms(prev => {
         const newSet = new Set(prev)
@@ -135,6 +129,25 @@ export function Display() {
         return newSet
       })
     }, 2500)
+  }
+
+  // ✅ FUNGSI: Play sound (MP3优先, fallback ke beep)
+  async function playNotification(type: 'called' | 'allocated') {
+    if (!audioEnabled) return
+    
+    if (type === 'called') {
+      // Coba MP3 dulu
+      const success = await playMP3('elevator.mp3', 0.4)
+      if (!success) {
+        // Fallback ke beep
+        playBeep(600, 300, 0.3)
+      }
+    } else {
+      const success = await playMP3('dragon.mp3', 0.3)
+      if (!success) {
+        playBeep(800, 200, 0.2)
+      }
+    }
   }
 
   useEffect(() => {
@@ -232,20 +245,20 @@ export function Display() {
         // ✅ DETEKSI PERUBAHAN
         const currentCalled = new Set<string>()
         const currentAllocated = new Set<string>()
-        const newCalledRoomIds = new Set<string>() // ✅ Ruang yang ada CALLED baru
-        const newAllocatedRoomIds = new Set<string>() // ✅ Ruang yang ada ALLOCATED baru
+        const newCalledRoomIds = new Set<string>()
+        const newAllocatedRoomIds = new Set<string>()
         
         pesertaData?.forEach((p: any) => {
           if (p.status === 'CALLED') {
             currentCalled.add(p.id_peserta)
             if (!previousCalledRef.current.has(p.id_peserta)) {
-              newCalledRoomIds.add(p.id_ruang) // ✅ Track ruang mana yang berubah
+              newCalledRoomIds.add(p.id_ruang)
             }
           }
           if (p.status === 'ALLOCATED') {
             currentAllocated.add(p.id_peserta)
             if (!previousAllocatedRef.current.has(p.id_peserta)) {
-              newAllocatedRoomIds.add(p.id_ruang) // ✅ Track ruang mana yang berubah
+              newAllocatedRoomIds.add(p.id_ruang)
             }
           }
         })
@@ -261,20 +274,13 @@ export function Display() {
 
         const isInitialLoad = prevCalled.size === 0 && prevAllocated.size === 0
 
-        // ✅ BUNYI + BERKEDIP (hanya kalau audio unlocked & bukan load pertama)
-        if (!isInitialLoad && audioUnlocked) {
+        // ✅ BUNYI + BERKEDIP
+        if (!isInitialLoad) {
           if (hasNewCalled) {
-            playSound('elevator.mp3', 0.4, true)
-            triggerBlink(Array.from(newCalledRoomIds)) // ✅ Berkedip
-          } else if (hasNewAllocated) {
-            playSound('dragon.mp3', 0.3, true)
-            triggerBlink(Array.from(newAllocatedRoomIds)) // ✅ Berkedip
-          }
-        } else if (!isInitialLoad && !audioUnlocked) {
-          // ✅ Tetap berkedip walau audio belum unlock (visual cue)
-          if (hasNewCalled) {
+            playNotification('called')
             triggerBlink(Array.from(newCalledRoomIds))
           } else if (hasNewAllocated) {
+            playNotification('allocated')
             triggerBlink(Array.from(newAllocatedRoomIds))
           }
         }
@@ -307,27 +313,18 @@ export function Display() {
   return (
     <div className="min-h-screen bg-slate-900 text-white flex flex-col overflow-hidden font-sans relative">
       
-      {/* ✅ AUDIO UNLOCK PROMPT */}
-      {showAudioPrompt && (
-        <div className="fixed inset-0 z-[100] bg-slate-900/95 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-slate-800 border-2 border-indigo-600 rounded-2xl p-8 max-w-md text-center shadow-2xl">
-            <div className="text-6xl mb-4">🔊</div>
-            <h2 className="text-2xl font-bold text-white mb-3">Aktifkan Suara Notifikasi</h2>
-            <p className="text-slate-300 mb-6 text-sm">
-              Klik tombol di bawah untuk mengaktifkan bunyi saat ada peserta dipanggil atau dialokasikan.
-            </p>
-            <button
-              onClick={unlockAudio}
-              className="px-8 py-4 bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-lg rounded-xl shadow-lg transition-all active:scale-95"
-            >
-              🔊 AKTIFKAN SUARA
-            </button>
-            <p className="text-xs text-slate-500 mt-4">
-              Atau tekan <kbd className="px-2 py-1 bg-slate-700 rounded text-slate-300">SPASI</kbd> di keyboard
-            </p>
-          </div>
-        </div>
-      )}
+      {/* ✅ TOMBOL AUDIO ENABLE (pojok kanan atas, kecil) */}
+      <button
+        onClick={() => setAudioEnabled(!audioEnabled)}
+        className={`fixed top-3 right-3 z-50 w-10 h-10 flex items-center justify-center rounded-full shadow-lg transition-all ${
+          audioEnabled 
+            ? 'bg-green-600 hover:bg-green-700 text-white' 
+            : 'bg-slate-700 hover:bg-slate-600 text-slate-400'
+        }`}
+        title={audioEnabled ? 'Audio Aktif (klik untuk mute)' : 'Audio Mati (klik untuk aktifkan)'}
+      >
+        {audioEnabled ? '🔊' : '🔇'}
+      </button>
 
       {/* ✅ HEADER */}
       {showHeader && (
@@ -378,7 +375,7 @@ export function Display() {
                   const called = ruang.peserta.filter((p: any) => p.status === 'CALLED')
                   const allocated = ruang.peserta.filter((p: any) => p.status === 'ALLOCATED')
                   const isPaused = ruang.status === 'PAUSE'
-                  const isBlinking = blinkingRooms.has(ruang.id_ruang) // ✅ Cek apakah ruang ini sedang berkedip
+                  const isBlinking = blinkingRooms.has(ruang.id_ruang)
                   
                   const judulRuang = ruang.nama_ruang && ruang.nama_ruang.trim() !== '' 
                     ? ruang.nama_ruang 
@@ -389,7 +386,7 @@ export function Display() {
                       key={ruang.id_ruang} 
                       className={`rounded-xl p-3 border flex flex-col shadow-lg transition-all duration-300 relative min-h-[200px] ${
                         isBlinking 
-                          ? 'animate-blink border-yellow-400' // ✅ Class berkedip
+                          ? 'animate-blink border-yellow-400'
                           : isPaused 
                             ? 'bg-slate-800/50 border-slate-600 opacity-60 grayscale' 
                             : 'bg-slate-800 border-slate-700'
@@ -486,7 +483,6 @@ export function Display() {
         @keyframes marquee { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
         .animate-marquee { animation: marquee 30s linear infinite; }
         
-        /* ✅ ANIMASI BERKEDIP untuk ruang yang berubah */
         @keyframes blink {
           0%, 100% { 
             border-color: #eab308; 
