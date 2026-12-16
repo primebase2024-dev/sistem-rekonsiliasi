@@ -193,25 +193,159 @@ export function SesiList() {
   }
 
   // --- LOGIKA KONTROL STATUS SESI ---
-  async function handleStatusChange(sesiId: string, newStatus: 'DRAFT' | 'OPEN' | 'CLOSED') {
-    const actionText = newStatus === 'OPEN' ? 'membuka' : newStatus === 'CLOSED' ? 'menutup' : 'mengubah ke draft'
-    if (!confirm(`Yakin ingin ${actionText} sesi ini?`)) return
+// --- LOGIKA KONTROL STATUS SESI ---
+async function handleStatusChange(sesiId: string, newStatus: 'DRAFT' | 'OPEN' | 'CLOSED') {
+  const actionText = newStatus === 'OPEN' ? 'membuka' : newStatus === 'CLOSED' ? 'menutup' : 'mengubah ke draft'
+  
+  // ✅ VALIDASI KHUSUS: Kalau mau tutup sesi
+  if (newStatus === 'CLOSED') {
+    // 1. Cek peserta SERVING (harus selesai dulu)
+    const { count: rawServingCount, error: servingError } = await supabase
+      .from('rekonsiliasi_peserta')
+      .select('*', { count: 'exact', head: true })
+      .eq('id_sesi', sesiId)
+      .eq('status', 'SERVING')
 
-    try {
-      // ✅ UPDATE LANGSUNG (tanpa RPC) - bisa handle semua transisi
-      const { error } = await supabase
-        .from('rekonsiliasi_sesi')
-        .update({ status: newStatus })
-        .eq('id_sesi', sesiId)
-
-      if (error) throw error
-
-      alert(`Sesi berhasil ${actionText}!`)
-      fetchSesi(selectedPekanId)
-    } catch (err: any) {
-      alert('Error: ' + (err.message || err))
+    if (servingError) {
+      alert('Gagal cek peserta: ' + servingError.message)
+      return
     }
+
+    // ✅ FIX: Pastikan selalu number
+    const servingCount = rawServingCount ?? 0
+
+    // ❌ TOLAK jika ada yang masih SERVING
+    if (servingCount > 0) {
+      alert(
+        `⚠️ Tidak bisa menutup sesi!\n\n` +
+        `Masih ada ${servingCount} peserta yang sedang dilayani (SERVING).\n\n` +
+        `Silakan selesaikan terlebih dahulu di Ruang Dashboard.`
+      )
+      return
+    }
+
+    // 2. Cek peserta ALLOCATED/CALLED (auto reset ke WAITING)
+    const { count: rawAllocatedCount } = await supabase
+      .from('rekonsiliasi_peserta')
+      .select('*', { count: 'exact', head: true })
+      .eq('id_sesi', sesiId)
+      .in('status', ['ALLOCATED', 'CALLED'])
+
+    // 3. Cek peserta DEFERRED (auto reset ke WAITING)
+    const { count: rawDeferredCount } = await supabase
+      .from('rekonsiliasi_peserta')
+      .select('*', { count: 'exact', head: true })
+      .eq('id_sesi', sesiId)
+      .eq('status', 'DEFERRED')
+
+    // ✅ FIX: Pastikan selalu number (default 0 jika null)
+    const allocatedCount = rawAllocatedCount ?? 0
+    const deferredCount = rawDeferredCount ?? 0
+    const totalReset = allocatedCount + deferredCount
+
+    // Konfirmasi dengan info detail
+    let confirmMsg = `Yakin ingin menutup sesi ini?\n\n`
+    
+    if (totalReset > 0) {
+      confirmMsg += `⚠️ Peserta berikut akan dikembalikan ke WAITING:\n`
+      if (allocatedCount > 0) confirmMsg += `- ${allocatedCount} peserta menunggu di depan (ALLOCATED/CALLED)\n`
+      if (deferredCount > 0) confirmMsg += `- ${deferredCount} peserta ditunda (DEFERRED)\n\n`
+    }
+    
+    confirmMsg += `Sesi akan ditandai sebagai CLOSED.`
+    
+    if (!confirm(confirmMsg)) return
+
+    // 4. AUTO RESET: ALLOCATED/CALLED → WAITING
+    if (allocatedCount > 0) {
+      const { error: resetAllocError } = await supabase
+        .from('rekonsiliasi_peserta')
+        .update({ status: 'WAITING', id_ruang: null })
+        .eq('id_sesi', sesiId)
+        .in('status', ['ALLOCATED', 'CALLED'])
+
+      if (resetAllocError) {
+        alert('Gagal mereset peserta ALLOCATED: ' + resetAllocError.message)
+        return
+      }
+    }
+
+    // 5. AUTO RESET: DEFERRED → WAITING
+    if (deferredCount > 0) {
+      const { error: resetDeferError } = await supabase
+        .from('rekonsiliasi_peserta')
+        .update({ status: 'WAITING', id_ruang: null })
+        .eq('id_sesi', sesiId)
+        .eq('status', 'DEFERRED')
+
+      if (resetDeferError) {
+        alert('Gagal mereset peserta DEFERRED: ' + resetDeferError.message)
+        return
+      }
+    }
+
+    // 6. OFFLINE-kan ruang yang terkait sesi ini
+    const { error: ruangError } = await supabase
+      .from('rekonsiliasi_ruang')
+      .update({ status: 'OFFLINE' })
+      .eq('id_sesi', sesiId)
+      .in('status', ['READY', 'SERVING', 'PAUSE'])
+
+    if (ruangError) {
+      alert('Gagal mereset ruang: ' + ruangError.message)
+      return
+    }
+
+    // 7. UPDATE STATUS SESI + closed_at + closed_by
+    const { error: updateError } = await supabase
+      .from('rekonsiliasi_sesi')
+      .update({ 
+        status: 'CLOSED',
+        closed_at: new Date().toISOString(),
+        closed_by: user?.id
+      })
+      .eq('id_sesi', sesiId)
+
+    if (updateError) {
+      alert('Gagal menutup sesi: ' + updateError.message)
+      return
+    }
+
+    // 8. Success message
+    let successMsg = `✅ Sesi berhasil ditutup!`
+    if (totalReset > 0) {
+      successMsg += `\n\n${totalReset} peserta telah dikembalikan ke WAITING.`
+    }
+    alert(successMsg)
+    
+    fetchSesi(selectedPekanId)
+    return
   }
+
+  // --- UNTUK OPEN/DRAFT: Konfirmasi biasa ---
+  if (!confirm(`Yakin ingin ${actionText} sesi ini?`)) return
+
+  try {
+    const updateData: any = { status: newStatus }
+    
+    if (newStatus === 'OPEN') {
+      updateData.opened_at = new Date().toISOString()
+      updateData.opened_by = user?.id
+    }
+
+    const { error } = await supabase
+      .from('rekonsiliasi_sesi')
+      .update(updateData)
+      .eq('id_sesi', sesiId)
+
+    if (error) throw error
+
+    alert(`Sesi berhasil ${actionText}!`)
+    fetchSesi(selectedPekanId)
+  } catch (err: any) {
+    alert('Error: ' + (err.message || err))
+  }
+}
 
   // --- LOGIKA TRANSFER ---
   function openTransferModal(sesiId: string) {

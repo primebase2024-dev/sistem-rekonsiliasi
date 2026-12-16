@@ -144,33 +144,53 @@ export function RuangDashboard() {
     setLoading(false)
   }
 
-  async function fetchCounters(id_sesi: string, id_ruang: string) {
-    const tenantId = profile?.tenant_id
+async function fetchCounters(id_sesi: string, id_ruang: string) {
+  const tenantId = profile?.tenant_id
 
-    let wQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_sesi', id_sesi).eq('status', 'WAITING')
-    if (tenantId) wQ = wQ.eq('tenant_id', tenantId)
-    const { count: waiting } = await wQ
+  // WAITING: Hitung per sesi
+  let wQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
+    .eq('id_sesi', id_sesi)
+    .eq('status', 'WAITING')
+  if (tenantId) wQ = wQ.eq('tenant_id', tenantId)
+  const { count: waiting } = await wQ
 
-    let aQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_ruang', id_ruang).in('status', ['ALLOCATED', 'CALLED'])
-    if (tenantId) aQ = aQ.eq('tenant_id', tenantId)
-    const { count: allocated } = await aQ
+  // ✅ FIX: Semua counter sekarang filter by id_sesi + id_ruang
+  let aQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
+    .eq('id_sesi', id_sesi)
+    .eq('id_ruang', id_ruang)
+    .in('status', ['ALLOCATED', 'CALLED'])
+  if (tenantId) aQ = aQ.eq('tenant_id', tenantId)
+  const { count: allocated } = await aQ
 
-    let sQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_ruang', id_ruang).eq('status', 'SERVING')
-    if (tenantId) sQ = sQ.eq('tenant_id', tenantId)
-    const { count: serving } = await sQ
+  let sQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
+    .eq('id_sesi', id_sesi)
+    .eq('id_ruang', id_ruang)
+    .eq('status', 'SERVING')
+  if (tenantId) sQ = sQ.eq('tenant_id', tenantId)
+  const { count: serving } = await sQ
 
-    let cQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_ruang', id_ruang).eq('status', 'COMPLETED')
-    if (tenantId) cQ = cQ.eq('tenant_id', tenantId)
-    const { count: completed } = await cQ
+  let cQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
+    .eq('id_sesi', id_sesi)
+    .eq('id_ruang', id_ruang)
+    .eq('status', 'COMPLETED')
+  if (tenantId) cQ = cQ.eq('tenant_id', tenantId)
+  const { count: completed } = await cQ
 
-    let dQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_ruang', id_ruang).eq('status', 'DEFERRED')
-    if (tenantId) dQ = dQ.eq('tenant_id', tenantId)
-    const { count: deferred } = await dQ
+  let dQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
+    .eq('id_sesi', id_sesi)
+    .eq('id_ruang', id_ruang)
+    .eq('status', 'DEFERRED')
+  if (tenantId) dQ = dQ.eq('tenant_id', tenantId)
+  const { count: deferred } = await dQ
 
-    setCounters({
-      waiting: waiting || 0, allocated: allocated || 0, serving: serving || 0, completed: completed || 0, deferred: deferred || 0
-    })
-  }
+  setCounters({
+    waiting: waiting || 0,
+    allocated: allocated || 0,
+    serving: serving || 0,
+    completed: completed || 0,
+    deferred: deferred || 0
+  })
+}
 
   async function fetchPesertaLists(id_ruang: string) {
     const tenantId = profile?.tenant_id
