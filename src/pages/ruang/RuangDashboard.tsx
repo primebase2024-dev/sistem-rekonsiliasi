@@ -7,7 +7,8 @@ interface Ruang {
   id_ruang: string
   nomor_ruang: number
   nama_ruang: string
-  romo_nama: string
+  nama_romo: string       // ✅ BARU (dari tabel petugas_sesi)
+  nama_petugas: string    // ✅ BARU (dari tabel petugas_sesi)
   status: string
   is_priority_room: boolean
   id_sesi: string
@@ -30,7 +31,6 @@ function playSound(filename: string, volume: number = 0.3) {
     const audio = new Audio(`/${filename}`)
     audio.volume = volume
     audio.play().catch(err => {
-      // Browser kadang block autoplay tanpa user interaction
       console.log('Audio play failed (mungkin belum ada user interaction):', err)
     })
   } catch (err) {
@@ -116,81 +116,111 @@ export function RuangDashboard() {
     const activeKapasitas = sesiData?.kapasitas_tunggu || 5
     setCurrentSesiId(activeSesiId)
 
-    // 2. Ambil Ruang berdasarkan tenant (aset tetap)
+    // 2. Ambil Ruang berdasarkan tenant (aset tetap) - TANPA romo_nama
     let query = supabase
       .from('rekonsiliasi_ruang')
-      .select('id_ruang, nomor_ruang, nama_ruang, romo_nama, status, is_priority_room')
+      .select('id_ruang, nomor_ruang, nama_ruang, status, is_priority_room')
       .in('status', ['READY', 'SERVING', 'PAUSE'])
 
     if (profile?.tenant_id) {
       query = query.eq('tenant_id', profile.tenant_id)
     }
 
-    const { data, error } = await query
+    const { data: ruangData, error } = await query
 
-    if (!error && data) {
-      const flattened = data.map((item: any) => ({
+    if (error || !ruangData) {
+      setRuangList([])
+      setLoading(false)
+      return
+    }
+
+    // 3. ✅ BARU: Ambil nama_romo & nama_petugas dari tabel petugas_sesi
+    let petugasQuery = supabase
+      .from('rekonsiliasi_petugas_sesi')
+      .select('id_ruang, nama_romo, nama_petugas')
+      .eq('id_sesi', activeSesiId)
+
+    if (profile?.tenant_id) {
+      petugasQuery = petugasQuery.eq('tenant_id', profile.tenant_id)
+    }
+
+    const { data: petugasData } = await petugasQuery
+
+    // 4. Gabungkan data ruang dengan data petugas_sesi
+    const petugasMap = new Map<string, { nama_romo: string; nama_petugas: string }>()
+    if (petugasData) {
+      petugasData.forEach((p: any) => {
+        petugasMap.set(p.id_ruang, {
+          nama_romo: p.nama_romo || '-',
+          nama_petugas: p.nama_petugas || '-'
+        })
+      })
+    }
+
+    const flattened = ruangData.map((item: any) => {
+      const petugas = petugasMap.get(item.id_ruang) || { nama_romo: '-', nama_petugas: '-' }
+      return {
         id_ruang: item.id_ruang,
         nomor_ruang: item.nomor_ruang,
         nama_ruang: item.nama_ruang,
-        romo_nama: item.romo_nama,
+        nama_romo: petugas.nama_romo,
+        nama_petugas: petugas.nama_petugas,
         status: item.status,
         is_priority_room: item.is_priority_room === true,
         id_sesi: activeSesiId,
         kapasitas_tunggu: activeKapasitas
-      }))
-      setRuangList(flattened)
-    }
+      }
+    })
+
+    setRuangList(flattened)
     setLoading(false)
   }
 
-async function fetchCounters(id_sesi: string, id_ruang: string) {
-  const tenantId = profile?.tenant_id
+  async function fetchCounters(id_sesi: string, id_ruang: string) {
+    const tenantId = profile?.tenant_id
 
-  // WAITING: Hitung per sesi
-  let wQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
-    .eq('id_sesi', id_sesi)
-    .eq('status', 'WAITING')
-  if (tenantId) wQ = wQ.eq('tenant_id', tenantId)
-  const { count: waiting } = await wQ
+    let wQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
+      .eq('id_sesi', id_sesi)
+      .eq('status', 'WAITING')
+    if (tenantId) wQ = wQ.eq('tenant_id', tenantId)
+    const { count: waiting } = await wQ
 
-  // ✅ FIX: Semua counter sekarang filter by id_sesi + id_ruang
-  let aQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
-    .eq('id_sesi', id_sesi)
-    .eq('id_ruang', id_ruang)
-    .in('status', ['ALLOCATED', 'CALLED'])
-  if (tenantId) aQ = aQ.eq('tenant_id', tenantId)
-  const { count: allocated } = await aQ
+    let aQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
+      .eq('id_sesi', id_sesi)
+      .eq('id_ruang', id_ruang)
+      .in('status', ['ALLOCATED', 'CALLED'])
+    if (tenantId) aQ = aQ.eq('tenant_id', tenantId)
+    const { count: allocated } = await aQ
 
-  let sQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
-    .eq('id_sesi', id_sesi)
-    .eq('id_ruang', id_ruang)
-    .eq('status', 'SERVING')
-  if (tenantId) sQ = sQ.eq('tenant_id', tenantId)
-  const { count: serving } = await sQ
+    let sQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
+      .eq('id_sesi', id_sesi)
+      .eq('id_ruang', id_ruang)
+      .eq('status', 'SERVING')
+    if (tenantId) sQ = sQ.eq('tenant_id', tenantId)
+    const { count: serving } = await sQ
 
-  let cQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
-    .eq('id_sesi', id_sesi)
-    .eq('id_ruang', id_ruang)
-    .eq('status', 'COMPLETED')
-  if (tenantId) cQ = cQ.eq('tenant_id', tenantId)
-  const { count: completed } = await cQ
+    let cQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
+      .eq('id_sesi', id_sesi)
+      .eq('id_ruang', id_ruang)
+      .eq('status', 'COMPLETED')
+    if (tenantId) cQ = cQ.eq('tenant_id', tenantId)
+    const { count: completed } = await cQ
 
-  let dQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
-    .eq('id_sesi', id_sesi)
-    .eq('id_ruang', id_ruang)
-    .eq('status', 'DEFERRED')
-  if (tenantId) dQ = dQ.eq('tenant_id', tenantId)
-  const { count: deferred } = await dQ
+    let dQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
+      .eq('id_sesi', id_sesi)
+      .eq('id_ruang', id_ruang)
+      .eq('status', 'DEFERRED')
+    if (tenantId) dQ = dQ.eq('tenant_id', tenantId)
+    const { count: deferred } = await dQ
 
-  setCounters({
-    waiting: waiting || 0,
-    allocated: allocated || 0,
-    serving: serving || 0,
-    completed: completed || 0,
-    deferred: deferred || 0
-  })
-}
+    setCounters({
+      waiting: waiting || 0,
+      allocated: allocated || 0,
+      serving: serving || 0,
+      completed: completed || 0,
+      deferred: deferred || 0
+    })
+  }
 
   async function fetchPesertaLists(id_ruang: string) {
     const tenantId = profile?.tenant_id
@@ -216,7 +246,6 @@ async function fetchCounters(id_sesi: string, id_ruang: string) {
     setDeferredList(deferData || [])
   }
 
-  // ✅ LOGIKA ALOKASI (sudah aman karena ada TRIGGER di database)
   async function handleNextAllocated() {
     if (!selectedRuang) return
     setAllocating(true)
@@ -249,7 +278,6 @@ async function fetchCounters(id_sesi: string, id_ruang: string) {
 
       if (tenantId) query = query.eq('tenant_id', tenantId)
 
-      // Ruang Reguler: hanya ambil A (trigger juga akan menolak kalau ada yang lolos)
       if (!isPriorityRoom) {
         query = query.eq('is_priority', false)
       }
@@ -275,7 +303,6 @@ async function fetchCounters(id_sesi: string, id_ruang: string) {
 
       if (updateError) throw updateError
 
-      // ✅ BUNYI: dragon.mp3 untuk notifikasi batch baru
       playSound('dragon.mp3', 0.3)
 
       refreshData()
@@ -331,17 +358,13 @@ async function fetchCounters(id_sesi: string, id_ruang: string) {
     } catch (err: any) { alert('Gagal: ' + (err.message || err)) } finally { setProcessing(false) }
   }
 
-  // ✅ BUNYI: elevator.mp3 saat panggil peserta (ini yang didengar umat)
   async function handleCall(peserta: Peserta) {
     if (!selectedRuang) return
     setProcessing(true)
     try {
       const { error } = await supabase.rpc('rpc_call_peserta', { p_id_peserta: peserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
       if (error) throw error
-
-      // ✅ BUNYI: elevator.mp3 untuk notifikasi panggilan
       playSound('elevator.mp3', 0.5)
-
       refreshData()
     } catch (err: any) { alert('Gagal: ' + (err.message || err)) } finally { setProcessing(false) }
   }
@@ -456,7 +479,10 @@ async function fetchCounters(id_sesi: string, id_ruang: string) {
                     {selectedRuang.nama_ruang}
                     {selectedRuang.is_priority_room && <span className="ml-2 text-sm bg-yellow-100 text-yellow-800 px-2 py-1 rounded-full">⭐ PRIORITAS</span>}
                   </h3>
-                  <p className="text-sm text-gray-500">{selectedRuang.romo_nama} • Kapasitas Batch: {selectedRuang.kapasitas_tunggu}</p>
+                  {/* ✅ PERUBAHAN: Tampilkan nama_romo dan nama_petugas dari tabel petugas_sesi */}
+                  <p className="text-sm text-gray-500">
+                    🙏 {selectedRuang.nama_romo} • 👤 {selectedRuang.nama_petugas} • Kapasitas Batch: {selectedRuang.kapasitas_tunggu}
+                  </p>
                 </div>
                 <span className={`px-3 py-1 rounded-full text-sm font-bold transition-colors ${
                   selectedRuang.status === 'READY' ? 'bg-green-100 text-green-800' :
