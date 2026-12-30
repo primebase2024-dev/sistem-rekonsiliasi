@@ -19,14 +19,17 @@ interface PesertaDetail {
   waktu_selesai: string
   deferred_ready: boolean
   keterangan: string
-  prefix: string          // ← BARU: dari DB (default 'A')
-  is_priority: boolean    // ← BARU: dari DB (default false)
+  prefix: string
+  is_priority: boolean
+  romo_nama?: string          // ✅ BARU: snapshot dari peserta
+  petugas_nama?: string       // ✅ BARU: snapshot dari peserta
+  id_petugas_sesi?: string    // ✅ BARU: FK ke petugas_sesi
   rekonsiliasi_sesi: { 
     sesi: string; hari: string; tanggal: string; 
     rekonsiliasi_pekan: { nama_pekan: string; kode_pekan: string } | null 
   } | null
   rekonsiliasi_ruang: { 
-    nomor_ruang: number; nama_ruang: string; romo_nama?: string; petugas_nama?: string 
+    nomor_ruang: number; nama_ruang: string
   } | null
 }
 
@@ -44,7 +47,6 @@ const isSedangDilayani = (d: PesertaDetail) =>
 
 // --- HELPER FORMAT NOMOR ANTRIAN DENGAN PREFIX ---
 function formatNomorAntrian(d: PesertaDetail): string {
-  // Kalau priority, prefix otomatis 'P', kalau tidak pakai dari DB
   const prefix = d.is_priority ? 'P' : (d.prefix || 'A')
   const nomor = String(d.nomor_antrian ?? 0).padStart(3, '0')
   return `${prefix}-${nomor}`
@@ -66,7 +68,8 @@ export function Laporan() {
     totalSedangDilayani: 0,
     perSesi: [] as { name: string; daftar: number; dilayani: number }[],
     perTanggal: [] as { name: string; count: number }[],
-    perRomo: [] as { name: string; count: number }[]
+    perRomo: [] as { name: string; count: number }[],
+    perRuang: [] as { name: string; count: number }[]  // ✅ BARU: rekap per ruang
   })
 
   useEffect(() => { fetchPekanAndSesi() }, [])
@@ -96,9 +99,11 @@ export function Laporan() {
     let query = supabase
       .from('rekonsiliasi_peserta')
       .select(`
-        id_peserta, nomor_antrian, status, waktu_daftar, waktu_waiting, waktu_allocated, waktu_called, waktu_masuk, waktu_deferred, waktu_selesai, deferred_ready, keterangan, prefix, is_priority,
+        id_peserta, nomor_antrian, status, waktu_daftar, waktu_waiting, waktu_allocated, 
+        waktu_called, waktu_masuk, waktu_deferred, waktu_selesai, deferred_ready, keterangan, 
+        prefix, is_priority, romo_nama, petugas_nama, id_petugas_sesi,
         rekonsiliasi_sesi (sesi, hari, tanggal, rekonsiliasi_pekan (nama_pekan, kode_pekan)),
-        rekonsiliasi_ruang (nomor_ruang, nama_ruang, romo_nama, petugas_nama)
+        rekonsiliasi_ruang (nomor_ruang, nama_ruang)
       `)
       .eq('tenant_id', profile?.tenant_id)
 
@@ -113,7 +118,7 @@ export function Laporan() {
         setDataPeserta([])
         setRekap({
           totalDaftar: 0, totalDilayani: 0, totalSedangDilayani: 0,
-          perSesi: [], perTanggal: [], perRomo: []
+          perSesi: [], perTanggal: [], perRomo: [], perRuang: []
         })
         setLoading(false)
         return
@@ -135,6 +140,7 @@ export function Laporan() {
     const totalDilayani = data.filter(isSelesai).length
     const totalSedangDilayani = data.filter(isSedangDilayani).length
 
+    // Rekap per Sesi
     const sesiMap: any = {}
     data.forEach(d => {
       const sesiName = d.rekonsiliasi_sesi?.sesi || 'Unknown'
@@ -143,6 +149,7 @@ export function Laporan() {
       if (isSelesai(d)) sesiMap[sesiName].dilayani++
     })
 
+    // Rekap per Tanggal (berdasarkan waktu_selesai)
     const tanggalMap: any = {}
     data.forEach(d => {
       if (isSelesai(d) && d.waktu_selesai) {
@@ -153,14 +160,25 @@ export function Laporan() {
       }
     })
 
+    // ✅ PERBAIKAN: Rekap per Romo - gunakan snapshot romo_nama dari peserta
     const romoMap: any = {}
     data.forEach(d => {
       if (isSelesai(d)) {
-        const romoName =
-          d.rekonsiliasi_ruang?.romo_nama ||
-          d.rekonsiliasi_ruang?.nama_ruang ||
-          'Tidak Diketahui'
+        // Prioritas: romo_nama dari snapshot peserta (paling akurat)
+        const romoName = 
+          (d.romo_nama && d.romo_nama.trim() !== '' && d.romo_nama !== '-') 
+            ? d.romo_nama 
+            : 'Tidak Diketahui'
         romoMap[romoName] = (romoMap[romoName] || 0) + 1
+      }
+    })
+
+    // ✅ BARU: Rekap per Ruang
+    const ruangMap: any = {}
+    data.forEach(d => {
+      if (isSelesai(d)) {
+        const ruangName = d.rekonsiliasi_ruang?.nama_ruang || 'Tidak Diketahui'
+        ruangMap[ruangName] = (ruangMap[ruangName] || 0) + 1
       }
     })
 
@@ -170,7 +188,8 @@ export function Laporan() {
       totalSedangDilayani,
       perSesi: Object.entries(sesiMap).map(([key, val]) => ({ name: key, ...(val as any) })),
       perTanggal: Object.entries(tanggalMap).map(([key, val]) => ({ name: key, count: val as number })),
-      perRomo: Object.entries(romoMap).map(([key, val]) => ({ name: key, count: val as number }))
+      perRomo: Object.entries(romoMap).map(([key, val]) => ({ name: key, count: val as number })),
+      perRuang: Object.entries(ruangMap).map(([key, val]) => ({ name: key, count: val as number }))
     })
   }
 
@@ -196,13 +215,14 @@ export function Laporan() {
     return hours > 0 ? `${hours}j ${mins}m` : `${mins}m`
   }
 
-  // --- EXPORT CSV DENGAN FORMAT PREFIX+ANTRIAN ---
+  // --- EXPORT CSV ---
   function exportToCSV() {
     if (dataPeserta.length === 0) return alert('Tidak ada data untuk diexport')
 
     const headers = [
       'Nama Pekan', 'Kode Pekan', 'Hari', 'Tanggal Sesi', 'Nama Sesi',
-      'No. Antrian', 'Prefix', 'Priority', 'Nama Ruang', 'No. Ruang', 'Nama Romo', 'Nama Petugas',
+      'No. Antrian', 'Prefix', 'Priority', 'Nama Ruang', 'No. Ruang', 
+      'Nama Romo', 'Nama Petugas',  // ✅ Sekarang dari snapshot peserta
       'Status Terakhir', 'Keterangan', 'Deferred Ready',
       'Waktu Daftar', 'Waktu Waiting', 'Waktu Allocated', 'Waktu Called', 
       'Waktu Masuk', 'Waktu Deferred', 'Waktu Selesai', 'Durasi Pelayanan'
@@ -219,14 +239,16 @@ export function Laporan() {
         formatCSVCell(d.rekonsiliasi_sesi?.tanggal ? new Date(d.rekonsiliasi_sesi.tanggal).toLocaleDateString('id-ID') : '-'),
         formatCSVCell(d.rekonsiliasi_sesi?.sesi || '-'),
         
-        formatCSVCell(formattedAntrian),   // ← Format: A-001, P-004
-        formatCSVCell(prefix),              // ← Kolom prefix terpisah
-        formatCSVCell(d.is_priority ? 'Ya' : 'Tidak'),  // ← Kolom priority
+        formatCSVCell(formattedAntrian),
+        formatCSVCell(prefix),
+        formatCSVCell(d.is_priority ? 'Ya' : 'Tidak'),
         
         formatCSVCell(d.rekonsiliasi_ruang?.nama_ruang || '-'),
         formatCSVCell(d.rekonsiliasi_ruang?.nomor_ruang || '-'),
-        formatCSVCell(d.rekonsiliasi_ruang?.romo_nama || '-'),
-        formatCSVCell(d.rekonsiliasi_ruang?.petugas_nama || '-'),
+        
+        // ✅ PERBAIKAN: Ambil dari snapshot peserta
+        formatCSVCell(d.romo_nama || '-'),
+        formatCSVCell(d.petugas_nama || '-'),
         
         formatCSVCell(d.status),
         formatCSVCell(d.keterangan || ''),
@@ -249,7 +271,7 @@ export function Laporan() {
     const url = URL.createObjectURL(blob)
     const link = document.createElement("a")
     link.setAttribute("href", url)
-    link.setAttribute("download", `Laporan_Lengkap_Rekonsiliasi_${new Date().toISOString().split('T')[0]}.csv`)
+    link.setAttribute("download", `Laporan_Rekonsiliasi_${new Date().toISOString().split('T')[0]}.csv`)
     document.body.appendChild(link)
     link.click()
     document.body.removeChild(link)
@@ -361,28 +383,23 @@ export function Laporan() {
             </div>
           </div>
           
-          {/* GRID TANGGAL & ROMO */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {/* GRID: TANGGAL, ROMO, RUANG */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {/* Per Tanggal */}
             <div className="w-full overflow-x-auto pb-4">
               <div className="bg-white rounded-xl shadow-sm border border-gray-200">
                 <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
                   <h3 className="text-lg font-semibold text-gray-900">📅 Dilayani per Tanggal</h3>
                 </div>
-                <table className="min-w-[400px] divide-y divide-gray-200">
+                <table className="min-w-[300px] divide-y divide-gray-200">
                   <tbody className="bg-white divide-y divide-gray-200">
                     {rekap.perTanggal.length === 0 ? (
-                      <tr>
-                        <td className="px-6 py-4 text-center text-gray-500">
-                          Belum ada jemaat yang selesai dilayani
-                        </td>
-                      </tr>
+                      <tr><td className="px-6 py-4 text-center text-gray-500">Belum ada data</td></tr>
                     ) : (
                       rekap.perTanggal.map((item, idx) => (
                         <tr key={idx}>
                           <td className="px-6 py-3 text-sm text-gray-700 whitespace-nowrap">{item.name}</td>
-                          <td className="px-6 py-3 text-sm font-bold text-green-600 text-right whitespace-nowrap">
-                            {item.count} Jemaat
-                          </td>
+                          <td className="px-6 py-3 text-sm font-bold text-green-600 text-right whitespace-nowrap">{item.count}</td>
                         </tr>
                       ))
                     )}
@@ -391,24 +408,44 @@ export function Laporan() {
               </div>
             </div>
 
+            {/* ✅ PERBAIKAN: Per Romo - sekarang akan menampilkan data yang benar */}
             <div className="w-full overflow-x-auto pb-4">
               <div className="bg-white rounded-xl shadow-sm border border-gray-200">
                 <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
                   <h3 className="text-lg font-semibold text-gray-900">✝️ Dilayani per Romo</h3>
                 </div>
-                <table className="min-w-[400px] divide-y divide-gray-200">
+                <table className="min-w-[300px] divide-y divide-gray-200">
                   <tbody className="bg-white divide-y divide-gray-200">
                     {rekap.perRomo.length === 0 ? (
-                      <tr>
-                        <td className="px-6 py-4 text-center text-gray-500">Belum ada data Romo</td>
-                      </tr>
+                      <tr><td className="px-6 py-4 text-center text-gray-500">Belum ada data Romo</td></tr>
                     ) : (
                       rekap.perRomo.map((item, idx) => (
                         <tr key={idx}>
                           <td className="px-6 py-3 text-sm text-gray-700 whitespace-nowrap">{item.name}</td>
-                          <td className="px-6 py-3 text-sm font-bold text-blue-600 text-right whitespace-nowrap">
-                            {item.count} Jemaat
-                          </td>
+                          <td className="px-6 py-3 text-sm font-bold text-blue-600 text-right whitespace-nowrap">{item.count}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            {/* ✅ BARU: Per Ruang */}
+            <div className="w-full overflow-x-auto pb-4">
+              <div className="bg-white rounded-xl shadow-sm border border-gray-200">
+                <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
+                  <h3 className="text-lg font-semibold text-gray-900">🏠 Dilayani per Ruang</h3>
+                </div>
+                <table className="min-w-[300px] divide-y divide-gray-200">
+                  <tbody className="bg-white divide-y divide-gray-200">
+                    {rekap.perRuang.length === 0 ? (
+                      <tr><td className="px-6 py-4 text-center text-gray-500">Belum ada data Ruang</td></tr>
+                    ) : (
+                      rekap.perRuang.map((item, idx) => (
+                        <tr key={idx}>
+                          <td className="px-6 py-3 text-sm text-gray-700 whitespace-nowrap">{item.name}</td>
+                          <td className="px-6 py-3 text-sm font-bold text-purple-600 text-right whitespace-nowrap">{item.count}</td>
                         </tr>
                       ))
                     )}
@@ -417,6 +454,61 @@ export function Laporan() {
               </div>
             </div>
           </div>
+
+          {/* TABEL DETAIL PESERTA */}
+          {dataPeserta.length > 0 && (
+            <div className="w-full overflow-x-auto pb-4">
+              <div className="bg-white rounded-xl shadow-sm border border-gray-200">
+                <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
+                  <h3 className="text-lg font-semibold text-gray-900">📋 Detail Peserta ({dataPeserta.length} orang)</h3>
+                </div>
+                <table className="min-w-[1200px] divide-y divide-gray-200">
+                  <thead className="bg-gray-50">
+                    <tr>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">No. Antrian</th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Sesi</th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ruang</th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Romo</th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Petugas</th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Waktu Daftar</th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Waktu Selesai</th>
+                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Durasi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="bg-white divide-y divide-gray-200">
+                    {dataPeserta.map((d) => (
+                      <tr key={d.id_peserta} className="hover:bg-gray-50">
+                        <td className="px-4 py-3 text-sm font-bold text-gray-900 whitespace-nowrap">
+                          {formatNomorAntrian(d)}
+                          {d.is_priority && <span className="ml-1 text-xs bg-yellow-100 text-yellow-800 px-1 rounded">⭐</span>}
+                        </td>
+                        <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">
+                          {d.rekonsiliasi_sesi?.sesi || '-'}
+                          <div className="text-xs text-gray-500">{d.rekonsiliasi_sesi?.hari}, {d.rekonsiliasi_sesi?.tanggal ? new Date(d.rekonsiliasi_sesi.tanggal).toLocaleDateString('id-ID') : ''}</div>
+                        </td>
+                        <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">{d.rekonsiliasi_ruang?.nama_ruang || '-'}</td>
+                        <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">{d.romo_nama || '-'}</td>
+                        <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">{d.petugas_nama || '-'}</td>
+                        <td className="px-4 py-3 text-sm whitespace-nowrap">
+                          <span className={`px-2 py-1 text-xs font-semibold rounded-full ${
+                            isSelesai(d) ? 'bg-green-100 text-green-800' :
+                            isSedangDilayani(d) ? 'bg-blue-100 text-blue-800' :
+                            d.status === 'WAITING' ? 'bg-gray-100 text-gray-800' :
+                            d.status === 'DEFERRED' ? 'bg-yellow-100 text-yellow-800' :
+                            'bg-gray-100 text-gray-800'
+                          }`}>{d.status}</span>
+                        </td>
+                        <td className="px-4 py-3 text-sm text-gray-500 whitespace-nowrap">{formatTime(d.waktu_daftar)}</td>
+                        <td className="px-4 py-3 text-sm text-gray-500 whitespace-nowrap">{formatTime(d.waktu_selesai)}</td>
+                        <td className="px-4 py-3 text-sm text-gray-700 font-medium whitespace-nowrap">{calculateDuration(d.waktu_masuk, d.waktu_selesai)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </>
       )}
     </div>
