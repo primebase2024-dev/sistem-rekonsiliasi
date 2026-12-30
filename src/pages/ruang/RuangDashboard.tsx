@@ -277,9 +277,14 @@ export function RuangDashboard() {
         alert(`⚠️ Ruang ${targetRuang.nama_ruang} sudah penuh (${targetCount}/${kapasitas}).`); setMovingLoading(false); return
       }
 
+      // Pindahkan peserta + update snapshot romo & petugas ke ruang tujuan
       const { error } = await supabase
         .from('rekonsiliasi_peserta')
-        .update({ id_ruang: moveTargetId, romo_nama: targetRuang.nama_romo, petugas_nama: targetRuang.nama_petugas })
+        .update({ 
+          id_ruang: moveTargetId, 
+          romo_nama: targetRuang.nama_romo,      // ✅ BARU
+          petugas_nama: targetRuang.nama_petugas // ✅ BARU
+        })
         .eq('id_peserta', movePeserta.id_peserta)
       if (error) throw error
 
@@ -328,14 +333,16 @@ export function RuangDashboard() {
 
       const idsToAllocate = candidates.map(c => c.id_peserta)
 
-      // 2. ✅ PANGGIL RPC YANG AMAN (Database akan memvalidasi ulang)
+      // 2. ✅ PANGGIL RPC YANG SUDAH DIUPDATE (dengan romo_nama & petugas_nama)
       const { data: rpcResult, error: rpcError } = await supabase.rpc('rpc_allocate_peserta', {
         p_id_ruang: selectedRuang.id_ruang,
         p_id_sesi: selectedRuang.id_sesi,
         p_is_priority_room: isPriorityRoom,
         p_kapasitas_tunggu: selectedRuang.kapasitas_tunggu || 5,
-        p_ids_to_allocate: idsToAllocate
-      })
+        p_ids_to_allocate: idsToAllocate,
+        p_romo_nama: selectedRuang.nama_romo,        // ✅ BARU
+        p_petugas_nama: selectedRuang.nama_petugas   // ✅ BARU
+      })  
 
       if (rpcError) throw rpcError
       
