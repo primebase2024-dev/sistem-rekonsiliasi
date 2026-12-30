@@ -64,6 +64,7 @@ export function Laporan() {
 
   const [rekap, setRekap] = useState({
     totalDaftar: 0,
+    totalWaiting: 0,
     totalDilayani: 0,
     totalSedangDilayani: 0,
     perSesi: [] as { name: string; daftar: number; dilayani: number }[],
@@ -118,8 +119,14 @@ export function Laporan() {
       else {
         setDataPeserta([])
         setRekap({
-          totalDaftar: 0, totalDilayani: 0, totalSedangDilayani: 0,
-          perSesi: [], perTanggal: [], perRomo: [], perRuang: []
+          totalDaftar: 0, 
+          totalWaiting: 0,     // ✅ BARU
+          totalDilayani: 0, 
+          totalSedangDilayani: 0,
+          perSesi: [], 
+          perTanggal: [], 
+          perRomo: [], 
+          perRuang: []
         })
         setLoading(false)
         return
@@ -138,10 +145,16 @@ export function Laporan() {
 
 function calculateRekap(data: PesertaDetail[]) {
   const totalDaftar = data.length
+  
+  // 1. Hitung total Waiting (status WAITING saja)
+  const totalWaiting = data.filter(d => 
+    normStatus(d.status) === 'WAITING'
+  ).length
+  
   const totalDilayani = data.filter(isSelesai).length
   const totalSedangDilayani = data.filter(isSedangDilayani).length
 
-  // 1. Rekap per Sesi
+  // 2. ✅ Rekap per Sesi
   const sesiMap: any = {}
   data.forEach(d => {
     const sesiName = d.rekonsiliasi_sesi?.sesi || 'Unknown'
@@ -150,7 +163,7 @@ function calculateRekap(data: PesertaDetail[]) {
     if (isSelesai(d)) sesiMap[sesiName].dilayani++
   })
 
-  // 2. Rekap per Tanggal
+  // 3. ✅ Rekap per Tanggal (berdasarkan waktu_selesai)
   const tanggalMap: any = {}
   data.forEach(d => {
     if (isSelesai(d) && d.waktu_selesai) {
@@ -161,7 +174,7 @@ function calculateRekap(data: PesertaDetail[]) {
     }
   })
 
-  // 3. Rekap per Romo (dengan nama untuk sorting)
+  // 4. ✅ Rekap per Romo (dari snapshot peserta)
   const romoMap: any = {}
   data.forEach(d => {
     if (isSelesai(d)) {
@@ -173,7 +186,7 @@ function calculateRekap(data: PesertaDetail[]) {
     }
   })
 
-  // 4. ✅ PERBAIKAN: Rekap per Ruang (simpan nomor_ruang untuk sorting)
+  // 5. ✅ Rekap per Ruang (simpan nomor_ruang untuk sorting)
   const ruangMap: any = {}
   data.forEach(d => {
     if (isSelesai(d)) {
@@ -186,28 +199,32 @@ function calculateRekap(data: PesertaDetail[]) {
     }
   })
 
+  // 6. Set state rekap dengan sorting yang benar
   setRekap({
     totalDaftar,
+    totalWaiting,
     totalDilayani,
     totalSedangDilayani,
-    perSesi: Object.entries(sesiMap).map(([key, val]) => ({ name: key, ...(val as any) })),
     
-    // ✅ Urutkan per Tanggal (berdasarkan tanggal, terbaru di atas)
+    // Per Sesi (tidak perlu sort khusus, urut sesuai data)
+    perSesi: Object.entries(sesiMap)
+      .map(([key, val]) => ({ name: key, ...(val as any) })),
+    
+    // Per Tanggal (terbaru di atas)
     perTanggal: Object.entries(tanggalMap)
       .map(([key, val]) => ({ name: key, count: val as number }))
       .sort((a, b) => {
-        // Parse tanggal dari string "Senin, 15 Desember 2026"
         const dateA = new Date(a.name)
         const dateB = new Date(b.name)
-        return dateB.getTime() - dateA.getTime() // descending
+        return dateB.getTime() - dateA.getTime()
       }),
     
-    // ✅ Urutkan per Romo (abjad A-Z)
+    // Per Romo (abjad A-Z)
     perRomo: Object.entries(romoMap)
       .map(([key, val]) => ({ name: key, count: val as number }))
       .sort((a, b) => a.name.localeCompare(b.name, 'id-ID')),
     
-    // ✅ Urutkan per Ruang (berdasarkan nomor_ruang ascending)
+    // Per Ruang (berdasarkan nomor_ruang ascending)
     perRuang: Object.entries(ruangMap)
       .map(([key, val]: [string, any]) => ({ name: key, count: val.count, nomor: val.nomor }))
       .sort((a, b) => a.nomor - b.nomor)
@@ -350,18 +367,33 @@ function calculateRekap(data: PesertaDetail[]) {
       ) : (
         <>
           {/* KARTU RINGKASAN */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+            {/* 1. Total Mendaftar */}
             <div className="bg-gradient-to-br from-blue-500 to-blue-600 p-6 rounded-xl shadow-lg text-white">
-              <p className="text-blue-100 text-sm font-medium">Total Peserta Mendaftar</p>
+              <p className="text-blue-100 text-sm font-medium">Total Mendaftar</p>
               <p className="text-4xl font-bold mt-2">{rekap.totalDaftar}</p>
+              <p className="text-xs text-blue-200 mt-1">Semua peserta (termasuk selesai)</p>
             </div>
-            <div className="bg-gradient-to-br from-green-500 to-green-600 p-6 rounded-xl shadow-lg text-white">
-              <p className="text-green-100 text-sm font-medium">Total Peserta Dilayani (Selesai)</p>
-              <p className="text-4xl font-bold mt-2">{rekap.totalDilayani}</p>
+
+            {/* 2. ✅ BARU: Total Waiting */}
+            <div className="bg-gradient-to-br from-gray-500 to-gray-600 p-6 rounded-xl shadow-lg text-white">
+              <p className="text-gray-100 text-sm font-medium">Masih Mengantri</p>
+              <p className="text-4xl font-bold mt-2">{rekap.totalWaiting}</p>
+              <p className="text-xs text-gray-200 mt-1">Belum dilayani</p>
             </div>
+
+            {/* 3. Sedang Dilayani */}
             <div className="bg-gradient-to-br from-amber-500 to-amber-600 p-6 rounded-xl shadow-lg text-white">
               <p className="text-amber-100 text-sm font-medium">Sedang Dilayani</p>
               <p className="text-4xl font-bold mt-2">{rekap.totalSedangDilayani}</p>
+              <p className="text-xs text-amber-200 mt-1">ALLOCATED/CALLED/SERVING</p>
+            </div>
+
+            {/* 4. Total Dilayani (Selesai) */}
+            <div className="bg-gradient-to-br from-green-500 to-green-600 p-6 rounded-xl shadow-lg text-white">
+              <p className="text-green-100 text-sm font-medium">Sudah Dilayani</p>
+              <p className="text-4xl font-bold mt-2">{rekap.totalDilayani}</p>
+              <p className="text-xs text-green-200 mt-1">COMPLETED</p>
             </div>
           </div>
 
