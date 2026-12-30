@@ -21,7 +21,7 @@ interface Ruang {
 }
 
 // ==========================================================
-// ✨ BARU: DEFINISI 4 TEMA WARNA (CSS Variables)
+// DEFINISI 4 TEMA WARNA (CSS Variables)
 // ==========================================================
 const THEMES = [
   {
@@ -74,7 +74,6 @@ const THEMES = [
   },
 ]
 
-// Helper ambil inisial nama paroki (fallback watermark)
 function getInitials(nama: string): string {
   if (!nama || nama === 'Paroki') return 'SAR'
   const words = nama.split(/\s+/).filter(w => w.length > 0)
@@ -82,7 +81,6 @@ function getInitials(nama: string): string {
   return nama.slice(0, 2).toUpperCase()
 }
 
-// ✅ FUNGSI BUNYI: Web Audio API (beep)
 function playBeep(frequency: number = 800, duration: number = 200, volume: number = 0.3) {
   try {
     const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)()
@@ -97,7 +95,6 @@ function playBeep(frequency: number = 800, duration: number = 200, volume: numbe
   } catch (err) { console.log('Beep error:', err) }
 }
 
-// ✅ FUNGSI BUNYI: MP3
 function playMP3(filename: string, volume: number = 0.3): Promise<boolean> {
   return new Promise((resolve) => {
     try {
@@ -114,7 +111,7 @@ export function Display() {
   const [searchParams] = useSearchParams()
 
   const [infoSesi, setInfoSesi] = useState({ nama_paroki: '', sesi: '', hari: '', tanggal: '', jam_mulai: '', jam_selesai: '' })
-  const [logoUrl, setLogoUrl] = useState<string>('')          // ✨ BARU
+  const [logoUrl, setLogoUrl] = useState<string>('')
   const [ruangList, setRuangList] = useState<Ruang[]>([])
   const [deferredList, setDeferredList] = useState<Peserta[]>([])
   const [totalWaiting, setTotalWaiting] = useState(0)
@@ -124,8 +121,9 @@ export function Display() {
   const [audioEnabled, setAudioEnabled] = useState<boolean>(() => localStorage.getItem('display_audio_enabled') === 'true')
   const [showHeader, setShowHeader] = useState<boolean>(() => localStorage.getItem('display_show_header') !== 'false')
   const [showTunda, setShowTunda] = useState<boolean>(() => localStorage.getItem('display_show_tunda') !== 'false')
+  // ✨ BARU: toggle marquee footer dengan tombol F
+  const [showMarquee, setShowMarquee] = useState<boolean>(() => localStorage.getItem('display_show_marquee') !== 'false')
 
-  // ✨ BARU: state tema
   const [themeIndex, setThemeIndex] = useState<number>(() => {
     const saved = parseInt(localStorage.getItem('display_theme') || '0', 10)
     return isNaN(saved) ? 0 : Math.min(Math.max(saved, 0), THEMES.length - 1)
@@ -138,13 +136,15 @@ export function Display() {
   useEffect(() => { localStorage.setItem('display_show_header', String(showHeader)) }, [showHeader])
   useEffect(() => { localStorage.setItem('display_show_tunda', String(showTunda)) }, [showTunda])
   useEffect(() => { localStorage.setItem('display_audio_enabled', String(audioEnabled)) }, [audioEnabled])
-  useEffect(() => { localStorage.setItem('display_theme', String(themeIndex)) }, [themeIndex]) // ✨ BARU
+  useEffect(() => { localStorage.setItem('display_theme', String(themeIndex)) }, [themeIndex])
+  useEffect(() => { localStorage.setItem('display_show_marquee', String(showMarquee)) }, [showMarquee]) // ✨ BARU
 
-  // ✨ BARU: shortcut angka 1-4 untuk ganti tema
+  // ✨ KEYBOARD SHORTCUT: H, T, F, 1-4
   useEffect(() => {
     const handleKeyPress = (e: KeyboardEvent) => {
       if (e.key === 'h' || e.key === 'H') setShowHeader(prev => !prev)
       if (e.key === 't' || e.key === 'T') setShowTunda(prev => !prev)
+      if (e.key === 'f' || e.key === 'F') setShowMarquee(prev => !prev) // ✨ BARU
       const n = parseInt(e.key, 10)
       if (n >= 1 && n <= THEMES.length) setThemeIndex(n - 1)
     }
@@ -207,7 +207,6 @@ export function Display() {
       const sesi = sesiData[0]
       const pekanData = sesi.rekonsiliasi_pekan as any
 
-      // ✨ BARU: ambil logo_url juga
       const { data: tenantData } = await supabase
         .from('tenants')
         .select('nama_paroki, logo_url')
@@ -215,7 +214,7 @@ export function Display() {
         .single()
 
       const namaParoki = tenantData?.nama_paroki || 'Paroki'
-      setLogoUrl(tenantData?.logo_url || '')   // ✨ BARU
+      setLogoUrl(tenantData?.logo_url || '')
       const namaPekan = pekanData?.nama_pekan || 'Sesi'
 
       setInfoSesi({
@@ -293,7 +292,7 @@ export function Display() {
       }
     } else {
       setInfoSesi({ nama_paroki: 'Belum Ada Sesi', sesi: '', hari: '', tanggal: '', jam_mulai: '', jam_selesai: '' })
-      setLogoUrl('')   // ✨ BARU
+      setLogoUrl('')
       setTotalWaiting(0); setRuangList([]); setDeferredList([])
       previousCalledRef.current = new Set(); previousAllocatedRef.current = new Set()
     }
@@ -308,7 +307,6 @@ export function Display() {
     return new Date(dateStr).toLocaleDateString('id-ID', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
   }
 
-  // ✨ BARU: ambil CSS vars tema aktif
   const theme = THEMES[themeIndex]
   const cssVars = theme.vars as any
 
@@ -317,57 +315,18 @@ export function Display() {
       className="min-h-screen text-white flex flex-col overflow-hidden font-sans relative transition-colors duration-500"
       style={{ ...cssVars, backgroundColor: 'var(--bg)' }}
     >
-      {/* ✨ BARU: WATERMARK LOGO PAROKI DI TENGAH LAYAR */}
+      {/* WATERMARK LOGO PAROKI DI TENGAH LAYAR */}
       <div className="absolute inset-0 z-0 flex items-center justify-center pointer-events-none select-none overflow-hidden">
         {logoUrl ? (
-          <img
-            src={logoUrl}
-            alt="Logo Paroki"
-            className="w-[45%] max-h-[60%] object-contain"
-            style={{ opacity: 0.07 }}
-          />
+          <img src={logoUrl} alt="Logo Paroki" className="w-[45%] max-h-[60%] object-contain" style={{ opacity: 0.07 }} />
         ) : (
-          <span
-            className="font-black tracking-tighter"
-            style={{ fontSize: '32vh', opacity: 0.06, color: 'var(--text-sub)', lineHeight: 1 }}
-          >
+          <span className="font-black tracking-tighter" style={{ fontSize: '32vh', opacity: 0.06, color: 'var(--text-sub)', lineHeight: 1 }}>
             {getInitials(infoSesi.nama_paroki)}
           </span>
         )}
       </div>
 
-      {/* ✨ BARU: PANEL PEMILIH TEMA (pojok kiri atas) */}
-      <div className="fixed top-3 left-3 z-50 flex items-center gap-1 bg-black/30 backdrop-blur-sm rounded-full px-2 py-1 border border-white/10">
-        <span className="text-[10px] text-white/60 pl-1 pr-0.5">Tema:</span>
-        {THEMES.map((t, i) => (
-          <button
-            key={i}
-            onClick={() => setThemeIndex(i)}
-            title={t.name}
-            className={`w-7 h-7 rounded-full text-xs font-bold border transition-all ${
-              themeIndex === i
-                ? 'border-white scale-110 shadow-lg'
-                : 'border-white/20 opacity-60 hover:opacity-100'
-            }`}
-            style={{ background: t.vars['--accent'], color: t.vars['--bg'] }}
-          >
-            {i + 1}
-          </button>
-        ))}
-      </div>
-
-      {/* ✅ TOMBOL AUDIO ENABLE (pojok kanan atas) */}
-      <button
-        onClick={() => setAudioEnabled(!audioEnabled)}
-        className={`fixed top-3 right-3 z-50 w-10 h-10 flex items-center justify-center rounded-full shadow-lg transition-all ${
-          audioEnabled ? 'bg-green-600 hover:bg-green-700 text-white' : 'bg-slate-700 hover:bg-slate-600 text-slate-400'
-        }`}
-        title={audioEnabled ? 'Audio Aktif (klik untuk mute)' : 'Audio Mati (klik untuk aktifkan)'}
-      >
-        {audioEnabled ? '🔊' : '🔇'}
-      </button>
-
-      {/* ✅ HEADER */}
+      {/* HEADER (toggle H) */}
       {showHeader && (
         <header className="relative z-10 border-b-2 px-4 py-2 flex justify-between items-center shadow-lg"
           style={{ backgroundColor: 'var(--header-bg)', borderColor: 'var(--accent)' }}>
@@ -382,9 +341,7 @@ export function Display() {
             </p>
             <div className="mt-1 flex items-baseline justify-end gap-2">
               <span className="text-sm font-medium" style={{ color: 'var(--text-sub)' }}>Sisa Antrian:</span>
-              <span className="text-3xl font-extrabold drop-shadow-md" style={{ color: 'var(--called-text)' }}>
-                {totalWaiting}
-              </span>
+              <span className="text-3xl font-extrabold drop-shadow-md" style={{ color: 'var(--called-text)' }}>{totalWaiting}</span>
               <span className="text-sm font-medium" style={{ color: 'var(--text-sub)' }}>Orang</span>
             </div>
           </div>
@@ -423,10 +380,7 @@ export function Display() {
                       className={`rounded-xl p-3 border flex flex-col shadow-lg transition-all duration-300 relative min-h-[200px] ${
                         isBlinking ? 'animate-blink' : isPaused ? 'opacity-60 grayscale' : ''
                       }`}
-                      style={{
-                        backgroundColor: 'var(--card-bg)',
-                        borderColor: isBlinking ? 'var(--blink-color)' : 'var(--card-border)'
-                      }}
+                      style={{ backgroundColor: 'var(--card-bg)', borderColor: isBlinking ? 'var(--blink-color)' : 'var(--card-border)' }}
                     >
                       <div className={`absolute top-0 right-0 px-2 py-1 rounded-bl-lg text-xs font-bold ${
                         ruang.status === 'SERVING' ? 'bg-green-600 text-white' :
@@ -435,8 +389,7 @@ export function Display() {
                       }`}>{ruang.status}</div>
 
                       <div className="mb-2 border-b pb-2" style={{ borderColor: 'var(--card-border)' }}>
-                        <h2 className={`text-xl font-bold leading-tight ${isBlinking ? '' : ''}`}
-                          style={{ color: isBlinking ? 'var(--blink-color)' : 'var(--text-main)' }}>
+                        <h2 className="text-xl font-bold leading-tight" style={{ color: isBlinking ? 'var(--blink-color)' : 'var(--text-main)' }}>
                           {judulRuang}
                         </h2>
                       </div>
@@ -446,7 +399,6 @@ export function Display() {
                           <p className="text-base uppercase mb-2 font-bold tracking-wider" style={{ color: 'var(--called-text)' }}>DIPANGGIL</p>
                           <div className="flex flex-wrap gap-1">
                             {called.map((p: any) => (
-                              // ✨ PERBAIKAN: ukuran diturunkan (text-2xl, bukan 3xl) + beda warna + kedip
                               <span key={p.id_peserta} className="text-2xl font-extrabold animate-pulse px-2 py-0.5 rounded border"
                                 style={{ color: 'var(--called-text)', backgroundColor: 'var(--called-bg)', borderColor: 'var(--called-border)' }}>
                                 {formatNomor(p)}
@@ -476,7 +428,6 @@ export function Display() {
                 })
               )}
 
-              {/* === KOLOM TUNDA === */}
               {showTunda && (
                 <div className="rounded-xl p-3 border flex flex-col shadow-lg relative min-h-[200px]"
                   style={{ backgroundColor: 'var(--card-bg)', borderColor: 'var(--tunda-border)' }}>
@@ -506,10 +457,69 @@ export function Display() {
         )}
       </main>
 
-      {/* FOOTER */}
-      <footer className="relative z-10 text-white py-2 overflow-hidden" style={{ backgroundColor: 'var(--footer-bg)' }}>
-        <div className="whitespace-nowrap animate-marquee text-sm font-medium">
-          Silentium Sacrum • Harap mempersiapkan hati dan menjaga ketenangan. • Pastikan nomor antrian Anda sudah terpanggil sebelum memasuki ruang. • Tuhan memberkati.
+      {/* ==========================================================
+          ✨ BARU: FOOTER = PANEL KONTROL + MARQUEE OPSIONAL
+          ========================================================== */}
+      <footer className="relative z-20 flex flex-col" style={{ backgroundColor: 'var(--footer-bg)' }}>
+
+        {/* Baris 1: Marquee teks berjalan (toggle F) */}
+        {showMarquee && (
+          <div className="overflow-hidden border-b" style={{ borderColor: 'var(--card-border)' }}>
+            <div className="whitespace-nowrap animate-marquee text-sm font-medium py-1 px-4" style={{ color: 'var(--text-sub)' }}>
+              Silentium Sacrum • Harap mempersiapkan hati dan menjaga ketenangan. • Pastikan nomor antrian Anda sudah terpanggil sebelum memasuki ruang. • Tuhan memberkati.
+            </div>
+          </div>
+        )}
+
+        {/* Baris 2: Panel Kontrol (selalu tampil) */}
+        <div className="px-4 py-2 flex flex-wrap items-center justify-between gap-3">
+
+          {/* KIRI: Tombol Tema 1-4 */}
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] uppercase tracking-wider font-bold" style={{ color: 'var(--text-sub)' }}>Tema:</span>
+            {THEMES.map((t, i) => (
+              <button
+                key={i}
+                onClick={() => setThemeIndex(i)}
+                title={`${t.name} (tekan ${i + 1})`}
+                className={`w-8 h-8 rounded-full text-sm font-bold border-2 transition-all ${
+                  themeIndex === i ? 'scale-110 shadow-lg' : 'opacity-50 hover:opacity-90'
+                }`}
+                style={{
+                  background: t.vars['--accent'],
+                  color: t.vars['--bg'],
+                  borderColor: themeIndex === i ? 'var(--text-main)' : 'transparent'
+                }}
+              >
+                {i + 1}
+              </button>
+            ))}
+          </div>
+
+          {/* TENGAH: Tombol Audio */}
+          <button
+            onClick={() => setAudioEnabled(!audioEnabled)}
+            title={audioEnabled ? 'Audio Aktif (klik untuk mute)' : 'Audio Mati (klik untuk aktifkan)'}
+            className={`flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-bold transition-all border-2 ${
+              audioEnabled ? 'border-green-400' : 'border-transparent opacity-60 hover:opacity-90'
+            }`}
+            style={{ backgroundColor: audioEnabled ? 'rgba(74,222,128,0.2)' : 'rgba(255,255,255,0.1)', color: 'var(--text-main)' }}
+          >
+            <span className="text-lg">{audioEnabled ? '🔊' : '🔇'}</span>
+            <span>{audioEnabled ? 'Suara ON' : 'Suara OFF'}</span>
+          </button>
+
+          {/* KANAN: Info Ringkas (jam + sisa antrian) — tetap terlihat walau header off */}
+          <div className="flex items-center gap-4 text-sm">
+            <span className="font-mono font-semibold" style={{ color: 'var(--text-sub)' }}>
+              {currentTime.toLocaleTimeString('id-ID')}
+            </span>
+            <span className="flex items-center gap-1.5" style={{ color: 'var(--text-sub)' }}>
+              Sisa:
+              <span className="text-xl font-extrabold" style={{ color: 'var(--called-text)' }}>{totalWaiting}</span>
+              orang
+            </span>
+          </div>
         </div>
       </footer>
 
