@@ -25,6 +25,7 @@ interface PesertaDetail {
   petugas_nama?: string       // ✅ BARU: snapshot dari peserta
   id_petugas_sesi?: string    // ✅ BARU: FK ke petugas_sesi
   opened_at?: string
+  is_transfer?: boolean
   rekonsiliasi_sesi: { 
     sesi: string; hari: string; tanggal: string; 
     opened_at?: string;
@@ -107,6 +108,7 @@ async function fetchAndCalculate() {
       id_peserta, nomor_antrian, status, waktu_daftar, waktu_waiting, waktu_allocated, 
       waktu_called, waktu_masuk, waktu_deferred, waktu_selesai, deferred_ready, keterangan, 
       prefix, is_priority, romo_nama, petugas_nama, id_petugas_sesi,
+      is_transfer,
       rekonsiliasi_sesi (sesi, hari, tanggal, opened_at, rekonsiliasi_pekan (nama_pekan, kode_pekan)),
       rekonsiliasi_ruang (nomor_ruang, nama_ruang)
     `)
@@ -144,8 +146,14 @@ async function fetchAndCalculate() {
 function calculateRekap(data: PesertaDetail[]) {
   // ✅ PERBAIKAN: filter PER-PESERTA pakai opened_at sesi MILIK PESERTA ITU
   const isDaftarAsli = (d: PesertaDetail) => {
+  // ✅ PRIORITAS: pakai flag is_transfer dari database (paling akurat)
+    if (d.is_transfer !== undefined && d.is_transfer !== null) {
+      return !d.is_transfer
+    }
+  
+    // Fallback untuk data lama: pakai logika waktu
     const openedAt = d.rekonsiliasi_sesi?.opened_at
-    if (!openedAt) return true // sesi belum pernah di-open → anggap daftar asli
+    if (!openedAt) return true
     return new Date(d.waktu_daftar) >= new Date(openedAt)
   }
 
