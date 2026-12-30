@@ -560,7 +560,13 @@ async function handleStatusChange(sesiId: string, newStatus: 'DRAFT' | 'OPEN' | 
                           >
                             Kelola Ruang →
                           </button>
-
+                          <button
+                            onClick={() => navigate(`/admin/petugas-sesi?sesi=${sesi.id_sesi}`)}
+                            className="text-purple-600 hover:text-purple-900 font-semibold bg-purple-50 hover:bg-purple-100 px-2 py-1 rounded transition"
+                            title="Atur Romo & Petugas untuk sesi ini"
+                          >
+                            👥 Atur Romo
+                          </button>
                           {(sesi.status === 'DRAFT' || sesi.status === 'CLOSED') && (
                             <button
                               onClick={() => handleStatusChange(sesi.id_sesi, 'OPEN')}

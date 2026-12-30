@@ -69,13 +69,13 @@ function App() {
           </div>
         } />
         <Route path="paroki" element={<TenantList />} /> 
+    <Route path="petugas-sesi" element={<PetugasSesiList />} />
 		<Route path="laporan" element={<Laporan />} />
 		<Route path="backup" element={<BackupData />} />
         <Route path="pekan" element={<PekanList />} />
         <Route path="sesi" element={<SesiList />} />
         <Route path="ruang" element={<RuangList />} />
 		    <Route path="user" element={<UserManagement />} />
-        <Route path="petugas" element={<PetugasSesiList />} />
         <Route path="bypass" element={<BypassPeserta />} />
       </Route>
 
