@@ -50,12 +50,10 @@ export function RuangDashboard() {
   const [deferredList, setDeferredList] = useState<Peserta[]>([])
   const [currentSesiId, setCurrentSesiId] = useState<string>('')
 
-  // ✨ BARU: State untuk Edit Nama Romo
   const [showRomoModal, setShowRomoModal] = useState(false)
   const [romoInput, setRomoInput] = useState('')
   const [savingRomo, setSavingRomo] = useState(false)
 
-  // ✨ BARU: State untuk Pindah Ruang
   const [showMoveModal, setShowMoveModal] = useState(false)
   const [movePeserta, setMovePeserta] = useState<Peserta | null>(null)
   const [moveTargetId, setMoveTargetId] = useState('')
@@ -138,54 +136,86 @@ export function RuangDashboard() {
 
   async function fetchCounters(id_sesi: string, id_ruang: string) {
     const tenantId = profile?.tenant_id
-    const mk = (extra?: (q: any) => any) => {
-      let q = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_sesi', id_sesi).eq('id_ruang', id_ruang)
-      if (tenantId) q = q.eq('tenant_id', tenantId)
-      if (extra) q = extra(q)
-      return q
-    }
-    const { count: waiting } = await supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_sesi', id_sesi).eq('status', 'WAITING')
-    const { count: allocated } = await mk((q) => q.in('status', ['ALLOCATED', 'CALLED']))
-    const { count: serving } = await mk((q) => q.eq('status', 'SERVING'))
-    const { count: completed } = await mk((q) => q.eq('status', 'COMPLETED'))
-    const { count: deferred } = await mk((q) => q.eq('status', 'DEFERRED'))
-    setCounters({ waiting: waiting || 0, allocated: allocated || 0, serving: serving || 0, completed: completed || 0, deferred: deferred || 0 })
+
+    // 1. WAITING (dihitung per sesi, bukan per ruang)
+    let wQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
+      .eq('id_sesi', id_sesi).eq('status', 'WAITING')
+    if (tenantId) wQ = wQ.eq('tenant_id', tenantId)
+    const { count: waiting } = await wQ
+
+    // 2. ALLOCATED / CALLED
+    let aQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
+      .eq('id_sesi', id_sesi).eq('id_ruang', id_ruang).in('status', ['ALLOCATED', 'CALLED'])
+    if (tenantId) aQ = aQ.eq('tenant_id', tenantId)
+    const { count: allocated } = await aQ
+
+    // 3. SERVING
+    let sQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
+      .eq('id_sesi', id_sesi).eq('id_ruang', id_ruang).eq('status', 'SERVING')
+    if (tenantId) sQ = sQ.eq('tenant_id', tenantId)
+    const { count: serving } = await sQ
+
+    // 4. COMPLETED
+    let cQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
+      .eq('id_sesi', id_sesi).eq('id_ruang', id_ruang).eq('status', 'COMPLETED')
+    if (tenantId) cQ = cQ.eq('tenant_id', tenantId)
+    const { count: completed } = await cQ
+
+    // 5. DEFERRED
+    let dQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
+      .eq('id_sesi', id_sesi).eq('id_ruang', id_ruang).eq('status', 'DEFERRED')
+    if (tenantId) dQ = dQ.eq('tenant_id', tenantId)
+    const { count: deferred } = await dQ
+
+    setCounters({ 
+      waiting: waiting || 0, 
+      allocated: allocated || 0, 
+      serving: serving || 0, 
+      completed: completed || 0, 
+      deferred: deferred || 0 
+    })
   }
 
   async function fetchPesertaLists(id_ruang: string) {
     const tenantId = profile?.tenant_id
-    let baseQ = supabase.from('rekonsiliasi_peserta').select('id_peserta, nomor_antrian, prefix, is_priority, status').eq('id_ruang', id_ruang)
-    if (tenantId) baseQ = baseQ.eq('tenant_id', tenantId)
-    const { data: allocData } = await baseQ.in('status', ['ALLOCATED', 'CALLED']).order('is_priority', { ascending: false }).order('nomor_antrian', { ascending: true })
 
-    let serveQ = supabase.from('rekonsiliasi_peserta').select('id_peserta, nomor_antrian, prefix, is_priority, status').eq('id_ruang', id_ruang).eq('status', 'SERVING').limit(1)
+    // Ambil yang ALLOCATED / CALLED
+    let baseQ = supabase.from('rekonsiliasi_peserta')
+      .select('id_peserta, nomor_antrian, prefix, is_priority, status')
+      .eq('id_ruang', id_ruang).in('status', ['ALLOCATED', 'CALLED'])
+    if (tenantId) baseQ = baseQ.eq('tenant_id', tenantId)
+    const { data: allocData } = await baseQ.order('is_priority', { ascending: false }).order('nomor_antrian', { ascending: true })
+
+    // Ambil yang SERVING
+    let serveQ = supabase.from('rekonsiliasi_peserta')
+      .select('id_peserta, nomor_antrian, prefix, is_priority, status')
+      .eq('id_ruang', id_ruang).eq('status', 'SERVING').limit(1)
     if (tenantId) serveQ = serveQ.eq('tenant_id', tenantId)
     const { data: serveData } = await serveQ.maybeSingle()
 
-    let deferQ = supabase.from('rekonsiliasi_peserta').select('id_peserta, nomor_antrian, prefix, is_priority, status, waktu_deferred, deferred_ready').eq('id_ruang', id_ruang).eq('status', 'DEFERRED').order('waktu_deferred', { ascending: true })
+    // Ambil yang DEFERRED
+    let deferQ = supabase.from('rekonsiliasi_peserta')
+      .select('id_peserta, nomor_antrian, prefix, is_priority, status, waktu_deferred, deferred_ready')
+      .eq('id_ruang', id_ruang).eq('status', 'DEFERRED')
     if (tenantId) deferQ = deferQ.eq('tenant_id', tenantId)
-    const { data: deferData } = await deferQ
+    const { data: deferData } = await deferQ.order('waktu_deferred', { ascending: true })
 
     setAllocatedList(allocData || [])
     setServingPeserta(serveData || null)
     setDeferredList(deferData || [])
   }
 
-  // ✨ BARU: Buka modal edit nama Romo
   function openRomoEdit() {
     if (!selectedRuang) return
     setRomoInput(selectedRuang.nama_romo === '-' ? '' : selectedRuang.nama_romo)
     setShowRomoModal(true)
   }
 
-  // ✨ BARU: Simpan nama Romo (update petugas_sesi + peserta aktif di ruang ini)
   async function saveRomo() {
     if (!selectedRuang || !romoInput.trim()) { alert('Nama Romo tidak boleh kosong!'); return }
     setSavingRomo(true)
     try {
       const newRomo = romoInput.trim()
-
-      // 1. Update sumber kebenaran untuk sesi ini
       const { error: e1 } = await supabase
         .from('rekonsiliasi_petugas_sesi')
         .update({ nama_romo: newRomo })
@@ -193,7 +223,6 @@ export function RuangDashboard() {
         .eq('id_ruang', selectedRuang.id_ruang)
       if (e1) throw e1
 
-      // 2. Update snapshot peserta yang MASIH AKTIF di ruang ini (bukan COMPLETED)
       const { error: e2 } = await supabase
         .from('rekonsiliasi_peserta')
         .update({ romo_nama: newRomo })
@@ -202,11 +231,9 @@ export function RuangDashboard() {
         .in('status', ['ALLOCATED', 'CALLED', 'SERVING', 'DEFERRED'])
       if (e2) throw e2
 
-      // Update state lokal agar UI langsung berubah
       setSelectedRuang({ ...selectedRuang, nama_romo: newRomo })
       setRuangList(prev => prev.map(r => r.id_ruang === selectedRuang.id_ruang ? { ...r, nama_romo: newRomo } : r))
-
-      alert('✅ Nama Romo berhasil diperbarui!\n\nPeserta yang sedang menunggu/dilayani ikut diperbarui.\nPeserta yang SUDAH selesai tetap tercatat dengan Romo sebelumnya (untuk akurasi laporan).')
+      alert('✅ Nama Romo berhasil diperbarui!')
       setShowRomoModal(false)
     } catch (err: any) {
       alert('Gagal: ' + (err.message || err))
@@ -215,14 +242,12 @@ export function RuangDashboard() {
     }
   }
 
-  // ✨ BARU: Buka modal pindah ruang
   function openMoveModal(peserta: Peserta) {
     setMovePeserta(peserta)
     setMoveTargetId('')
     setShowMoveModal(true)
   }
 
-  // ✨ BARU: Eksekusi pindah ruang
   async function executeMove() {
     if (!movePeserta || !selectedRuang || !moveTargetId) { alert('Pilih ruang tujuan!'); return }
     const targetRuang = ruangList.find(r => r.id_ruang === moveTargetId)
@@ -230,7 +255,6 @@ export function RuangDashboard() {
 
     setMovingLoading(true)
     try {
-      // Cek kapasitas ruang tujuan
       const tenantId = profile?.tenant_id
       let cq = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true })
         .eq('id_sesi', selectedRuang.id_sesi).eq('id_ruang', moveTargetId).in('status', ['ALLOCATED', 'CALLED', 'SERVING'])
@@ -238,22 +262,17 @@ export function RuangDashboard() {
       const { count: targetCount } = await cq
       const kapasitas = targetRuang.kapasitas_tunggu || 5
       if ((targetCount || 0) >= kapasitas) {
-        alert(`⚠️ Ruang ${targetRuang.nama_ruang} sudah penuh (${targetCount}/${kapasitas}). Pilih ruang lain.`)
-        setMovingLoading(false)
-        return
+        alert(`⚠️ Ruang ${targetRuang.nama_ruang} sudah penuh (${targetCount}/${kapasitas}).`); setMovingLoading(false); return
       }
 
-      // Pindahkan peserta + update snapshot romo ke romo ruang tujuan
       const { error } = await supabase
         .from('rekonsiliasi_peserta')
-        .update({ id_ruang: moveTargetId, romo_nama: targetRuang.nama_romo })
+        .update({ id_ruang: moveTargetId, romo_nama: targetRuang.nama_romo, petugas_nama: targetRuang.nama_petugas })
         .eq('id_peserta', movePeserta.id_peserta)
       if (error) throw error
 
-      alert(`✅ Peserta ${formatNomor(movePeserta.nomor_antrian, movePeserta.prefix)} berhasil dipindahkan ke ${targetRuang.nama_ruang}.`)
-      setShowMoveModal(false)
-      setMovePeserta(null)
-      refreshData()
+      alert(`✅ Peserta berhasil dipindahkan ke ${targetRuang.nama_ruang}.`)
+      setShowMoveModal(false); setMovePeserta(null); refreshData()
     } catch (err: any) {
       alert('Gagal pindah: ' + (err.message || err))
     } finally {
@@ -266,40 +285,75 @@ export function RuangDashboard() {
     setAllocating(true)
     try {
       const tenantId = profile?.tenant_id
-      let countQ = supabase.from('rekonsiliasi_peserta').select('*', { count: 'exact', head: true }).eq('id_ruang', selectedRuang.id_ruang).in('status', ['ALLOCATED', 'CALLED', 'SERVING'])
-      if (tenantId) countQ = countQ.eq('tenant_id', tenantId)
-      const { count: currentCount } = await countQ
-      const slotsAvailable = (selectedRuang.kapasitas_tunggu || 5) - (currentCount || 0)
-      if (slotsAvailable <= 0) { alert('Ruang sudah penuh! Selesaikan peserta yang ada terlebih dahulu.'); return }
-
       const isPriorityRoom = selectedRuang.is_priority_room === true
-      let query = supabase.from('rekonsiliasi_peserta').select('id_peserta, is_priority, nomor_antrian, prefix').eq('id_sesi', selectedRuang.id_sesi).eq('status', 'WAITING')
+
+      // 1. Ambil kandidat dari database (Frontend tetap melakukan filter untuk UX)
+      let query = supabase
+        .from('rekonsiliasi_peserta')
+        .select('id_peserta, is_priority, nomor_antrian, prefix')
+        .eq('id_sesi', selectedRuang.id_sesi)
+        .eq('status', 'WAITING')
+      
       if (tenantId) query = query.eq('tenant_id', tenantId)
-      if (!isPriorityRoom) query = query.eq('is_priority', false)
-      query = query.order('is_priority', { ascending: false, nullsFirst: false }).order('nomor_antrian', { ascending: true }).limit(slotsAvailable)
+      
+      // Aturan UX: Ruang Reguler hanya ambil antrian Umum (A)
+      if (!isPriorityRoom) {
+        query = query.eq('is_priority', false)
+      }
+
+      query = query
+        .order('is_priority', { ascending: false, nullsFirst: false })
+        .order('nomor_antrian', { ascending: true })
+        .limit(selectedRuang.kapasitas_tunggu || 5)
+
       const { data: candidates, error: fetchError } = await query
       if (fetchError) throw fetchError
-      if (!candidates || candidates.length === 0) { alert(isPriorityRoom ? 'Tidak ada antrian tersisa.' : 'Tidak ada antrian Umum (A) tersisa untuk ruang ini.'); return }
+
+      if (!candidates || candidates.length === 0) {
+        alert(isPriorityRoom ? 'Tidak ada antrian tersisa.' : 'Tidak ada antrian Umum (A) tersisa untuk ruang ini.')
+        return
+      }
 
       const idsToAllocate = candidates.map(c => c.id_peserta)
-      // ✨ BARU: sekalian isi snapshot romo_nama saat allocate
-      const { error: updateError } = await supabase
-        .from('rekonsiliasi_peserta')
-        .update({ status: 'ALLOCATED', id_ruang: selectedRuang.id_ruang, romo_nama: selectedRuang.nama_romo })
-        .in('id_peserta', idsToAllocate)
-      if (updateError) throw updateError
+
+      // 2. ✅ PANGGIL RPC YANG AMAN (Database akan memvalidasi ulang)
+      const { data: rpcResult, error: rpcError } = await supabase.rpc('rpc_allocate_peserta', {
+        p_id_ruang: selectedRuang.id_ruang,
+        p_id_sesi: selectedRuang.id_sesi,
+        p_is_priority_room: isPriorityRoom,
+        p_kapasitas_tunggu: selectedRuang.kapasitas_tunggu || 5,
+        p_ids_to_allocate: idsToAllocate
+      })
+
+      if (rpcError) throw rpcError
+      
+      // Cek hasil dari RPC
+      if (!rpcResult?.success) {
+        alert('⚠️ ' + (rpcResult.message || 'Gagal melakukan alokasi.'))
+        return
+      }
 
       playSound('dragon.mp3', 0.3)
       refreshData()
-    } catch (err: any) { alert('Gagal alokasi: ' + (err.message || err)) } finally { setAllocating(false) }
+    } catch (err: any) { 
+      alert('Gagal alokasi: ' + (err.message || err)) 
+    } finally { 
+      setAllocating(false) 
+    }
   }
 
   async function handleBatalAlokasi(peserta: Peserta) {
     if (!selectedRuang) return
-    if (!confirm(`Kembalikan ${formatNomor(peserta.nomor_antrian, peserta.prefix)} ke antrian WAITING?`)) return
+    if (!confirm(`Kembalikan ${formatNomor(peserta.nomor_antrian, peserta.prefix)} ke WAITING?`)) return
     setProcessing(true)
     try {
-      const { error } = await supabase.from('rekonsiliasi_peserta').update({ status: 'WAITING', id_ruang: null, romo_nama: null }).eq('id_peserta', peserta.id_peserta)
+      const { error } = await supabase.from('rekonsiliasi_peserta').update({ 
+        status: 'WAITING', 
+        id_ruang: null, 
+        romo_nama: null,
+        petugas_nama: null,
+        waktu_allocated: null
+      }).eq('id_peserta', peserta.id_peserta)
       if (error) throw error
       refreshData()
     } catch (err: any) { alert('Gagal: ' + (err.message || err)) } finally { setProcessing(false) }
@@ -307,7 +361,7 @@ export function RuangDashboard() {
 
   async function handlePesertaMasuk(peserta: Peserta) {
     if (!selectedRuang) return
-    if (servingPeserta) { alert(`⚠️ Ruang sedang melayani ${formatNomor(servingPeserta.nomor_antrian, servingPeserta.prefix)}. Selesaikan terlebih dahulu.`); return }
+    if (servingPeserta) { alert(`⚠️ Ruang sedang melayani.`); return }
     setProcessing(true)
     try {
       const { error } = await supabase.rpc('rpc_peserta_masuk', { p_id_peserta: peserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
@@ -318,7 +372,7 @@ export function RuangDashboard() {
 
   async function handleBatalMasuk() {
     if (!selectedRuang || !servingPeserta) return
-    if (!confirm(`Batalkan masuk untuk ${formatNomor(servingPeserta.nomor_antrian, servingPeserta.prefix)}?`)) return
+    if (!confirm(`Batalkan masuk?`)) return
     setProcessing(true)
     try {
       const { error } = await supabase.rpc('rpc_batal_masuk', { p_id_peserta: servingPeserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
@@ -340,7 +394,7 @@ export function RuangDashboard() {
 
   async function handleDefer(peserta: Peserta) {
     if (!selectedRuang) return
-    if (!confirm(`Tunda peserta ${formatNomor(peserta.nomor_antrian, peserta.prefix)}?`)) return
+    if (!confirm(`Tunda peserta?`)) return
     setProcessing(true)
     try {
       const { error } = await supabase.rpc('rpc_defer_peserta', { p_id_peserta: peserta.id_peserta, p_id_ruang: selectedRuang.id_ruang })
@@ -393,7 +447,6 @@ export function RuangDashboard() {
 
   const formatNomor = (nomor: number, prefix?: string) => `${prefix || 'A'}-${nomor.toString().padStart(3, '0')}`
 
-  // ✨ BARU: Daftar ruang tujuan pindah (selain ruang ini, bukan OFFLINE)
   const moveTargetOptions = ruangList.filter(r => r.id_ruang !== selectedRuang?.id_ruang && r.status !== 'OFFLINE')
 
   if (loading) return <div className="min-h-screen flex items-center justify-center text-indigo-600 font-medium">Memuat data ruang...</div>
@@ -411,14 +464,14 @@ export function RuangDashboard() {
       <main className="flex-1 p-4 max-w-4xl mx-auto w-full space-y-6">
         {!currentSesiId && (
           <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded">
-            ⚠️ Tidak ada Sesi yang berstatus OPEN. Hubungi Admin untuk membuka sesi terlebih dahulu.
+            ⚠️ Tidak ada Sesi yang berstatus OPEN.
           </div>
         )}
 
         <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-200">
           <label className="block text-sm font-medium text-gray-700 mb-2">Pilih Ruang Anda:</label>
           <select
-            className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 outline-none transition-all"
+            className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-indigo-500 outline-none"
             value={selectedRuangId}
             onChange={(e) => setSelectedRuangId(e.target.value)}
           >
@@ -435,8 +488,8 @@ export function RuangDashboard() {
           <>
             {selectedRuang.status === 'OFFLINE' && (
               <div className="bg-yellow-50 border-2 border-yellow-300 rounded-xl p-6 text-center">
-                <p className="text-sm text-yellow-800 mb-4">⚠️ Ruang ini masih <strong>OFFLINE</strong>. Klik tombol di bawah untuk mengaktifkannya.</p>
-                <button onClick={() => handleRoomStatus('READY')} disabled={processing} className="bg-green-600 hover:bg-green-700 disabled:bg-gray-300 text-white font-bold text-lg py-3 px-8 rounded-lg">▶ AKTIFKAN RUANG (READY)</button>
+                <p className="text-sm text-yellow-800 mb-4">⚠️ Ruang ini masih <strong>OFFLINE</strong>.</p>
+                <button onClick={() => handleRoomStatus('READY')} disabled={processing} className="bg-green-600 hover:bg-green-700 disabled:bg-gray-300 text-white font-bold text-lg py-3 px-8 rounded-lg">▶ AKTIFKAN RUANG</button>
               </div>
             )}
 
@@ -457,14 +510,13 @@ export function RuangDashboard() {
                         {selectedRuang.nama_ruang}
                         {selectedRuang.is_priority_room && <span className="ml-2 text-sm bg-yellow-100 text-yellow-800 px-2 py-1 rounded-full">⭐ PRIORITAS</span>}
                       </h3>
-                      {/* ✨ BARU: Nama Romo bisa diklik untuk edit */}
                       <p className="text-sm text-gray-500 flex items-center gap-2">
                         🙏 <span className="font-medium text-gray-700">{selectedRuang.nama_romo}</span>
                         <button onClick={openRomoEdit} className="text-indigo-600 hover:text-indigo-800 text-xs bg-indigo-50 hover:bg-indigo-100 px-2 py-0.5 rounded transition" title="Ubah nama Romo">✏️ Ubah</button>
-                        <span>• 👤 {selectedRuang.nama_petugas} • Kapasitas Batch: {selectedRuang.kapasitas_tunggu}</span>
+                        <span>• 👤 {selectedRuang.nama_petugas} • Kapasitas: {selectedRuang.kapasitas_tunggu}</span>
                       </p>
                     </div>
-                    <span className={`px-3 py-1 rounded-full text-sm font-bold transition-colors ${
+                    <span className={`px-3 py-1 rounded-full text-sm font-bold ${
                       selectedRuang.status === 'READY' ? 'bg-green-100 text-green-800' :
                       selectedRuang.status === 'SERVING' ? 'bg-blue-100 text-blue-800' :
                       selectedRuang.status === 'PAUSE' ? 'bg-yellow-100 text-yellow-800' : 'bg-gray-100 text-gray-800'
@@ -472,7 +524,7 @@ export function RuangDashboard() {
                   </div>
 
                   <div>
-                    <h4 className="text-sm font-semibold text-gray-500 uppercase mb-2 tracking-wide">Sedang Dilayani</h4>
+                    <h4 className="text-sm font-semibold text-gray-500 uppercase mb-2">Sedang Dilayani</h4>
                     {servingPeserta ? (
                       <div className="bg-green-50 border-2 border-green-200 rounded-xl p-6 text-center relative">
                         <button onClick={handleBatalMasuk} disabled={processing} className="absolute top-3 right-3 text-xs bg-white border border-gray-300 text-gray-600 hover:bg-gray-100 hover:text-red-600 px-2 py-1 rounded shadow-sm">↩ Batal</button>
@@ -486,34 +538,31 @@ export function RuangDashboard() {
 
                   <div>
                     <div className="flex justify-between items-center mb-3">
-                      <h4 className="text-sm font-semibold text-gray-500 uppercase tracking-wide">Menunggu di Depan</h4>
+                      <h4 className="text-sm font-semibold text-gray-500 uppercase">Menunggu di Depan</h4>
                       <span className="text-xs font-medium bg-gray-100 text-gray-600 px-2 py-1 rounded-full">{allocatedList.length} orang</span>
                     </div>
                     {allocatedList.length > 0 ? (
-                      <div className="w-full overflow-x-auto pb-4">
-                        <div className="min-w-[600px] space-y-3">
-                          {allocatedList.map((p) => (
-                            <div key={p.id_peserta} className="flex items-center justify-between bg-white border border-gray-200 rounded-xl p-3 shadow-sm">
-                              <div className="flex items-center gap-3 flex-1">
-                                <span className={`px-3 py-1 text-xs font-bold rounded-full ${p.status === 'CALLED' ? 'bg-yellow-100 text-yellow-800' : 'bg-blue-100 text-blue-800'}`}>
-                                  {p.status === 'CALLED' ? 'DIPANGGIL' : 'MENUNGGU'}
-                                </span>
-                                <span className="text-2xl font-extrabold text-gray-900">{formatNomor(p.nomor_antrian, p.prefix)}</span>
-                                {p.is_priority && <span className="text-xs bg-yellow-100 text-yellow-800 px-2 py-1 rounded-full">⭐ P</span>}
-                              </div>
-                              <div className="flex gap-2 flex-wrap">
-                                <button onClick={() => handlePesertaMasuk(p)} disabled={processing || !!servingPeserta} className="px-3 py-2 bg-green-600 hover:bg-green-700 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm">MASUK</button>
-                                {p.status === 'ALLOCATED' && (
-                                  <button onClick={() => handleCall(p)} disabled={processing} className="px-3 py-2 bg-yellow-500 hover:bg-yellow-600 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm">PANGGIL</button>
-                                )}
-                                <button onClick={() => handleDefer(p)} disabled={processing} className="px-3 py-2 bg-red-500 hover:bg-red-600 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm">TUNDA</button>
-                                {/* ✨ BARU: Tombol Pindah Ruang */}
-                                <button onClick={() => openMoveModal(p)} disabled={processing} className="px-3 py-2 bg-purple-500 hover:bg-purple-600 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm" title="Pindahkan peserta ke ruang lain">🔀 PINDAH</button>
-                                <button onClick={() => handleBatalAlokasi(p)} disabled={processing} className="px-3 py-2 bg-gray-500 hover:bg-gray-600 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm" title="Kembalikan ke antrian utama">↩ BATAL</button>
-                              </div>
+                      <div className="space-y-3">
+                        {allocatedList.map((p) => (
+                          <div key={p.id_peserta} className="flex items-center justify-between bg-white border border-gray-200 rounded-xl p-3 shadow-sm">
+                            <div className="flex items-center gap-3 flex-1">
+                              <span className={`px-3 py-1 text-xs font-bold rounded-full ${p.status === 'CALLED' ? 'bg-yellow-100 text-yellow-800' : 'bg-blue-100 text-blue-800'}`}>
+                                {p.status === 'CALLED' ? 'DIPANGGIL' : 'MENUNGGU'}
+                              </span>
+                              <span className="text-2xl font-extrabold text-gray-900">{formatNomor(p.nomor_antrian, p.prefix)}</span>
+                              {p.is_priority && <span className="text-xs bg-yellow-100 text-yellow-800 px-2 py-1 rounded-full">⭐ P</span>}
                             </div>
-                          ))}
-                        </div>
+                            <div className="flex gap-2 flex-wrap">
+                              <button onClick={() => handlePesertaMasuk(p)} disabled={processing || !!servingPeserta} className="px-3 py-2 bg-green-600 hover:bg-green-700 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm">MASUK</button>
+                              {p.status === 'ALLOCATED' && (
+                                <button onClick={() => handleCall(p)} disabled={processing} className="px-3 py-2 bg-yellow-500 hover:bg-yellow-600 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm">PANGGIL</button>
+                              )}
+                              <button onClick={() => handleDefer(p)} disabled={processing} className="px-3 py-2 bg-red-500 hover:bg-red-600 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm">TUNDA</button>
+                              <button onClick={() => openMoveModal(p)} disabled={processing} className="px-3 py-2 bg-purple-500 hover:bg-purple-600 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm">🔀 PINDAH</button>
+                              <button onClick={() => handleBatalAlokasi(p)} disabled={processing} className="px-3 py-2 bg-gray-500 hover:bg-gray-600 disabled:bg-gray-200 text-white font-bold rounded-lg text-sm">↩ BATAL</button>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     ) : (
                       <div className="bg-gray-50 border-2 border-dashed border-gray-200 rounded-xl p-8 text-center text-gray-400 mb-4">Belum ada peserta dialokasikan.</div>
@@ -529,7 +578,7 @@ export function RuangDashboard() {
 
                   <div>
                     <div className="flex justify-between items-center mb-3">
-                      <h4 className="text-sm font-semibold text-gray-500 uppercase tracking-wide">Ditunda (Menunggu Kembali)</h4>
+                      <h4 className="text-sm font-semibold text-gray-500 uppercase">Ditunda</h4>
                       <span className="text-xs font-medium bg-gray-100 text-gray-600 px-2 py-1 rounded-full">{deferredList.length} orang</span>
                     </div>
                     {deferredList.length > 0 ? (
@@ -559,7 +608,7 @@ export function RuangDashboard() {
                     <div className="grid grid-cols-2 gap-3">
                       <button onClick={() => handleRoomStatus('PAUSE')} disabled={processing || selectedRuang.status === 'PAUSE'} className="bg-yellow-500 hover:bg-yellow-600 disabled:bg-gray-200 text-white font-semibold py-2 rounded-lg text-sm">⏸ PAUSE</button>
                       <button onClick={() => handleRoomStatus('READY')} disabled={processing || selectedRuang.status === 'READY'} className="bg-green-600 hover:bg-green-700 disabled:bg-gray-200 text-white font-semibold py-2 rounded-lg text-sm">▶ AKTIF (READY)</button>
-                      <button onClick={() => handleRoomStatus('OFFLINE')} disabled={processing || selectedRuang.status === 'OFFLINE'} className="col-span-2 bg-gray-500 hover:bg-gray-600 disabled:bg-gray-200 text-white font-semibold py-2 rounded-lg text-sm">⏹ NONAKTIFKAN RUANG</button>
+                      <button onClick={() => handleRoomStatus('OFFLINE')} disabled={processing || selectedRuang.status === 'OFFLINE'} className="col-span-2 bg-gray-500 hover:bg-gray-600 disabled:bg-gray-200 text-white font-semibold py-2 rounded-lg text-sm">⏹ NONAKTIFKAN</button>
                     </div>
                   </div>
                 </div>
@@ -569,29 +618,18 @@ export function RuangDashboard() {
         )}
       </main>
 
-      {/* ✨ BARU: MODAL EDIT NAMA ROMO */}
       {showRomoModal && selectedRuang && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 space-y-4">
             <h3 className="text-xl font-bold text-gray-900">✏️ Ubah Nama Romo</h3>
-            <p className="text-sm text-gray-600">
-              Ruang: <strong>{selectedRuang.nama_ruang}</strong><br/>
-              Perubahan akan berlaku untuk peserta yang <strong>sedang menunggu/dilayani</strong> di ruang ini. Peserta yang <strong>sudah selesai</strong> tetap tercatat dengan Romo sebelumnya (akurasi laporan).
-            </p>
+            <p className="text-sm text-gray-600">Perubahan berlaku untuk peserta yang sedang menunggu/dilayani.</p>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Nama Romo Baru</label>
-              <input
-                type="text"
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-indigo-500 outline-none"
-                placeholder="Contoh: Pastor Yohanes"
-                value={romoInput}
-                onChange={(e) => setRomoInput(e.target.value)}
-                autoFocus
-              />
+              <input type="text" className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-indigo-500 outline-none" value={romoInput} onChange={(e) => setRomoInput(e.target.value)} autoFocus />
             </div>
             <div className="flex justify-end gap-3 pt-2 border-t">
-              <button onClick={() => setShowRomoModal(false)} className="px-4 py-2 text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg font-medium transition">Batal</button>
-              <button onClick={saveRomo} disabled={savingRomo || !romoInput.trim()} className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 text-white font-bold rounded-lg transition">
+              <button onClick={() => setShowRomoModal(false)} className="px-4 py-2 text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg font-medium">Batal</button>
+              <button onClick={saveRomo} disabled={savingRomo || !romoInput.trim()} className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-gray-300 text-white font-bold rounded-lg">
                 {savingRomo ? 'Menyimpan...' : '💾 Simpan'}
               </button>
             </div>
@@ -599,21 +637,14 @@ export function RuangDashboard() {
         </div>
       )}
 
-      {/* ✨ BARU: MODAL PINDAH RUANG */}
       {showMoveModal && movePeserta && selectedRuang && (
         <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 space-y-4">
             <h3 className="text-xl font-bold text-gray-900">🔀 Pindahkan Peserta</h3>
-            <p className="text-sm text-gray-600">
-              Peserta <strong>{formatNomor(movePeserta.nomor_antrian, movePeserta.prefix)}</strong> akan dipindahkan dari <strong>{selectedRuang.nama_ruang}</strong> ke ruang tujuan.
-            </p>
+            <p className="text-sm text-gray-600">Peserta <strong>{formatNomor(movePeserta.nomor_antrian, movePeserta.prefix)}</strong> akan dipindahkan.</p>
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-1">Pilih Ruang Tujuan:</label>
-              <select
-                className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-purple-500 outline-none"
-                value={moveTargetId}
-                onChange={(e) => setMoveTargetId(e.target.value)}
-              >
+              <select className="w-full border border-gray-300 rounded-lg px-3 py-2 focus:ring-2 focus:ring-purple-500 outline-none" value={moveTargetId} onChange={(e) => setMoveTargetId(e.target.value)}>
                 <option value="">-- Pilih Ruang --</option>
                 {moveTargetOptions.map((r) => (
                   <option key={r.id_ruang} value={r.id_ruang}>
@@ -621,13 +652,10 @@ export function RuangDashboard() {
                   </option>
                 ))}
               </select>
-              {moveTargetOptions.length === 0 && (
-                <p className="text-xs text-red-500 mt-1">Tidak ada ruang lain yang aktif untuk dipindahkan.</p>
-              )}
             </div>
             <div className="flex justify-end gap-3 pt-2 border-t">
-              <button onClick={() => setShowMoveModal(false)} className="px-4 py-2 text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg font-medium transition">Batal</button>
-              <button onClick={executeMove} disabled={movingLoading || !moveTargetId} className="px-4 py-2 bg-purple-600 hover:bg-purple-700 disabled:bg-gray-300 text-white font-bold rounded-lg transition">
+              <button onClick={() => setShowMoveModal(false)} className="px-4 py-2 text-gray-700 bg-gray-100 hover:bg-gray-200 rounded-lg font-medium">Batal</button>
+              <button onClick={executeMove} disabled={movingLoading || !moveTargetId} className="px-4 py-2 bg-purple-600 hover:bg-purple-700 disabled:bg-gray-300 text-white font-bold rounded-lg">
                 {movingLoading ? 'Memindahkan...' : '🔀 Pindahkan'}
               </button>
             </div>
