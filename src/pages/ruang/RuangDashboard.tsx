@@ -98,78 +98,97 @@ export function RuangDashboard() {
   }, [selectedRuangId, ruangList])
 
   async function fetchRuang() {
-    setLoading(true)
+  setLoading(true)
 
-    let sesiQuery = supabase
-      .from('rekonsiliasi_sesi')
-      .select('id_sesi, kapasitas_tunggu')
-      .eq('status', 'OPEN')
+  // 1. Ambil Sesi OPEN - gunakan maybeSingle() agar tidak crash jika kosong
+  let sesiQuery = supabase
+    .from('rekonsiliasi_sesi')
+    .select('id_sesi, kapasitas_tunggu')
+    .eq('status', 'OPEN')
 
-    if (profile?.tenant_id) {
-      sesiQuery = sesiQuery.eq('tenant_id', profile.tenant_id)
-    }
-
-    const { data: sesiData } = await sesiQuery.single()
-    const activeSesiId = sesiData?.id_sesi || ''
-    const activeKapasitas = sesiData?.kapasitas_tunggu || 5
-    setCurrentSesiId(activeSesiId)
-
-    // ✅ PERBAIKAN: Ambil SEMUA ruang (tidak filter status)
-    let query = supabase
-      .from('rekonsiliasi_ruang')
-      .select('id_ruang, nomor_ruang, nama_ruang, status, is_priority_room')
-
-    if (profile?.tenant_id) {
-      query = query.eq('tenant_id', profile.tenant_id)
-    }
-
-    const { data: ruangData, error } = await query
-
-    if (error || !ruangData) {
-      setRuangList([])
-      setLoading(false)
-      return
-    }
-
-    let petugasQuery = supabase
-      .from('rekonsiliasi_petugas_sesi')
-      .select('id_ruang, nama_romo, nama_petugas')
-      .eq('id_sesi', activeSesiId)
-
-    if (profile?.tenant_id) {
-      petugasQuery = petugasQuery.eq('tenant_id', profile.tenant_id)
-    }
-
-    const { data: petugasData } = await petugasQuery
-
-    const petugasMap = new Map<string, { nama_romo: string; nama_petugas: string }>()
-    if (petugasData) {
-      petugasData.forEach((p: any) => {
-        petugasMap.set(p.id_ruang, {
-          nama_romo: p.nama_romo || '-',
-          nama_petugas: p.nama_petugas || '-'
-        })
-      })
-    }
-
-    const flattened = ruangData.map((item: any) => {
-      const petugas = petugasMap.get(item.id_ruang) || { nama_romo: '-', nama_petugas: '-' }
-      return {
-        id_ruang: item.id_ruang,
-        nomor_ruang: item.nomor_ruang,
-        nama_ruang: item.nama_ruang,
-        nama_romo: petugas.nama_romo,
-        nama_petugas: petugas.nama_petugas,
-        status: item.status,
-        is_priority_room: item.is_priority_room === true,
-        id_sesi: activeSesiId,
-        kapasitas_tunggu: activeKapasitas
-      }
-    })
-
-    setRuangList(flattened)
-    setLoading(false)
+  if (profile?.tenant_id) {
+    sesiQuery = sesiQuery.eq('tenant_id', profile.tenant_id)
   }
+
+  // ✅ PERBAIKAN: maybeSingle() tidak akan crash jika data kosong
+  const { data: sesiData } = await sesiQuery.maybeSingle()
+  const activeSesiId = sesiData?.id_sesi || ''
+  const activeKapasitas = sesiData?.kapasitas_tunggu || 5
+  setCurrentSesiId(activeSesiId)
+
+  console.log('🔍 [DEBUG] Tenant ID:', profile?.tenant_id)
+  console.log('🔍 [DEBUG] Sesi Aktif:', activeSesiId)
+
+  // 2. Ambil SEMUA ruang (tanpa filter status)
+  let query = supabase
+    .from('rekonsiliasi_ruang')
+    .select('id_ruang, nomor_ruang, nama_ruang, status, is_priority_room')
+
+  if (profile?.tenant_id) {
+    query = query.eq('tenant_id', profile.tenant_id)
+  }
+
+  const { data: ruangData, error } = await query
+
+  console.log('🔍 [DEBUG] Ruang data:', ruangData)
+  console.log('🔍 [DEBUG] Error:', error)
+
+  if (error) {
+    console.error('❌ Error fetching ruang:', error)
+    setRuangList([])
+    setLoading(false)
+    return
+  }
+
+  if (!ruangData || ruangData.length === 0) {
+    console.warn('⚠️ Tidak ada ruang ditemukan untuk tenant ini')
+    setRuangList([])
+    setLoading(false)
+    return
+  }
+
+  // 3. Ambil nama_romo & nama_petugas dari tabel petugas_sesi
+  let petugasQuery = supabase
+    .from('rekonsiliasi_petugas_sesi')
+    .select('id_ruang, nama_romo, nama_petugas')
+    .eq('id_sesi', activeSesiId)
+
+  if (profile?.tenant_id) {
+    petugasQuery = petugasQuery.eq('tenant_id', profile.tenant_id)
+  }
+
+  const { data: petugasData } = await petugasQuery
+
+  // 4. Gabungkan data
+  const petugasMap = new Map<string, { nama_romo: string; nama_petugas: string }>()
+  if (petugasData) {
+    petugasData.forEach((p: any) => {
+      petugasMap.set(p.id_ruang, {
+        nama_romo: p.nama_romo || '-',
+        nama_petugas: p.nama_petugas || '-'
+      })
+    })
+  }
+
+  const flattened = ruangData.map((item: any) => {
+    const petugas = petugasMap.get(item.id_ruang) || { nama_romo: '-', nama_petugas: '-' }
+    return {
+      id_ruang: item.id_ruang,
+      nomor_ruang: item.nomor_ruang,
+      nama_ruang: item.nama_ruang,
+      nama_romo: petugas.nama_romo,
+      nama_petugas: petugas.nama_petugas,
+      status: item.status,
+      is_priority_room: item.is_priority_room === true,
+      id_sesi: activeSesiId,
+      kapasitas_tunggu: activeKapasitas
+    }
+  })
+
+  console.log('🔍 [DEBUG] Final ruang list:', flattened)
+  setRuangList(flattened)
+  setLoading(false)
+}
 
   async function fetchCounters(id_sesi: string, id_ruang: string) {
     const tenantId = profile?.tenant_id
