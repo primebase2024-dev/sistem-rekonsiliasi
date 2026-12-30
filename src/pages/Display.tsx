@@ -520,18 +520,38 @@ export function Display() {
             ))}
           </div>
 
-          {/* TENGAH: Tombol Audio */}
-          <button
-            onClick={() => setAudioEnabled(!audioEnabled)}
-            title={audioEnabled ? 'Audio Aktif (klik untuk mute)' : 'Audio Mati (klik untuk aktifkan)'}
-            className={`flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-bold transition-all border-2 ${
-              audioEnabled ? 'border-green-400' : 'border-transparent opacity-60 hover:opacity-90'
-            }`}
-            style={{ backgroundColor: audioEnabled ? 'rgba(74,222,128,0.2)' : 'rgba(255,255,255,0.1)', color: 'var(--text-main)' }}
-          >
-            <span className="text-lg">{audioEnabled ? '🔊' : '🔇'}</span>
-            <span>{audioEnabled ? 'Suara ON' : 'Suara OFF'}</span>
-          </button>
+
+          {/* TENGAH: Logo Kecil + Tombol Audio */}
+          <div className="flex items-center gap-3">
+            
+            {/* ✨ BARU: Logo Kecil di Tengah */}
+            <div 
+              className="flex items-center justify-center w-9 h-9 rounded-full overflow-hidden border-2 shadow-sm transition-all" 
+              style={{ borderColor: 'var(--accent)', backgroundColor: 'rgba(255,255,255,0.05)' }}
+              title={infoSesi.nama_paroki}
+            >
+              {logoUrl ? (
+                <img src={logoUrl} alt="Logo" className="w-full h-full object-cover" />
+              ) : (
+                <span className="text-[10px] font-black tracking-tighter" style={{ color: 'var(--accent)' }}>
+                  {getInitials(infoSesi.nama_paroki)}
+                </span>
+              )}
+            </div>
+
+            {/* Tombol Audio */}
+            <button
+              onClick={() => setAudioEnabled(!audioEnabled)}
+              title={audioEnabled ? 'Audio Aktif (klik untuk mute)' : 'Audio Mati (klik untuk aktifkan)'}
+              className={`flex items-center gap-2 px-4 py-1.5 rounded-full text-sm font-bold transition-all border-2 ${
+                audioEnabled ? 'border-green-400' : 'border-transparent opacity-60 hover:opacity-90'
+              }`}
+              style={{ backgroundColor: audioEnabled ? 'rgba(74,222,128,0.2)' : 'rgba(255,255,255,0.1)', color: 'var(--text-main)' }}
+            >
+              <span className="text-lg">{audioEnabled ? '🔊' : '🔇'}</span>
+              <span>{audioEnabled ? 'Suara ON' : 'Suara OFF'}</span>
+            </button>
+          </div>
 
           {/* KANAN: Info Ringkas (jam + sisa antrian) — tetap terlihat walau header off */}
           <div className="flex items-center gap-4 text-sm">
