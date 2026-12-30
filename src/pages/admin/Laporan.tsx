@@ -65,16 +65,17 @@ export function Laporan() {
   const [loading, setLoading] = useState(false)
 
   const [rekap, setRekap] = useState({
-    totalDaftar: 0,
-    totalWaiting: 0,
-    totalDilayani: 0,
-    totalSedangDilayani: 0,
-    perSesi: [] as { name: string; daftar: number; dilayani: number }[],
-    perTanggal: [] as { name: string; count: number }[],
-    perRomo: [] as { name: string; count: number }[],
-    // ✅ Update: tambah field nomor untuk sorting
-    perRuang: [] as { name: string; count: number; nomor: number }[]
-  })
+  totalDaftar: 0,
+  totalTransfer: 0,        // ✅ BARU
+  totalSemua: 0,           // ✅ BARU
+  totalWaiting: 0,
+  totalDilayani: 0,
+  totalSedangDilayani: 0,
+  perSesi: [] as { name: string; daftar: number; transfer: number; dilayani: number }[], // ✅ tambah transfer
+  perTanggal: [] as { name: string; count: number }[],
+  perRomo: [] as { name: string; count: number }[],
+  perRuang: [] as { name: string; count: number; nomor: number }[]
+})
 
   useEffect(() => { fetchPekanAndSesi() }, [])
   useEffect(() => { 
@@ -121,7 +122,8 @@ async function fetchAndCalculate() {
     else {
       setDataPeserta([])
       setRekap({
-        totalDaftar: 0, totalWaiting: 0, totalDilayani: 0, totalSedangDilayani: 0,
+        totalDaftar: 0, totalTransfer: 0, totalSemua: 0, totalWaiting: 0,
+        totalDilayani: 0, totalSedangDilayani: 0,
         perSesi: [], perTanggal: [], perRomo: [], perRuang: []
       })
       setLoading(false)
@@ -140,45 +142,37 @@ async function fetchAndCalculate() {
 }
 
 function calculateRekap(data: PesertaDetail[]) {
-  // ✅ BARU: Tentukan opened_at untuk filter
-  // Jika hanya 1 sesi yang dipilih, pakai opened_at-nya
-  // Jika banyak sesi (per pekan), pakai opened_at terlama
-  let filterOpenedAt: Date | null = null
-  
-  if (data.length > 0 && data[0].rekonsiliasi_sesi?.opened_at) {
-    filterOpenedAt = new Date(data[0].rekonsiliasi_sesi.opened_at)
+  // ✅ PERBAIKAN: filter PER-PESERTA pakai opened_at sesi MILIK PESERTA ITU
+  const isDaftarAsli = (d: PesertaDetail) => {
+    const openedAt = d.rekonsiliasi_sesi?.opened_at
+    if (!openedAt) return true // sesi belum pernah di-open → anggap daftar asli
+    return new Date(d.waktu_daftar) >= new Date(openedAt)
   }
 
-  // ✅ BARU: Filter peserta yang benar-benar mendaftar di sesi ini
-  // (waktu_daftar >= opened_at)
-  const pesertaMendaftar = data.filter(d => {
-    if (!filterOpenedAt) return true  // Jika tidak ada opened_at, tampilkan semua
-    const waktuDaftar = new Date(d.waktu_daftar)
-    return waktuDaftar >= filterOpenedAt
-  })
+  const pesertaAsli = data.filter(isDaftarAsli)
+  const pesertaTransfer = data.filter(d => !isDaftarAsli(d))
 
-  const totalDaftar = pesertaMendaftar.length  // ✅ PERBAIKAN: pakai pesertaMendaftar
-  
-  // Hitung total Waiting (dari peserta yang mendaftar di sesi ini)
-  const totalWaiting = pesertaMendaftar.filter(d => 
-    normStatus(d.status) === 'WAITING'
-  ).length
-  
-  const totalDilayani = pesertaMendaftar.filter(isSelesai).length
-  const totalSedangDilayani = pesertaMendaftar.filter(isSedangDilayani).length
+  const totalDaftar = pesertaAsli.length
+  const totalTransfer = pesertaTransfer.length
+  const totalSemua = data.length
 
-  // Rekap per Sesi (dari peserta yang mendaftar di sesi ini)
+  const totalWaiting = pesertaAsli.filter(d => normStatus(d.status) === 'WAITING').length
+  const totalDilayani = data.filter(isSelesai).length
+  const totalSedangDilayani = data.filter(isSedangDilayani).length
+
+  // Rekap per Sesi: pisahkan Asli vs Transfer vs Dilayani
   const sesiMap: any = {}
-  pesertaMendaftar.forEach(d => {
+  data.forEach(d => {
     const sesiName = d.rekonsiliasi_sesi?.sesi || 'Unknown'
-    if (!sesiMap[sesiName]) sesiMap[sesiName] = { daftar: 0, dilayani: 0 }
-    sesiMap[sesiName].daftar++
+    if (!sesiMap[sesiName]) sesiMap[sesiName] = { daftar: 0, transfer: 0, dilayani: 0 }
+    if (isDaftarAsli(d)) sesiMap[sesiName].daftar++
+    else sesiMap[sesiName].transfer++
     if (isSelesai(d)) sesiMap[sesiName].dilayani++
   })
 
-  // Rekap per Tanggal
+  // Rekap per Tanggal (berdasarkan waktu_selesai)
   const tanggalMap: any = {}
-  pesertaMendaftar.forEach(d => {
+  data.forEach(d => {
     if (isSelesai(d) && d.waktu_selesai) {
       const tgl = new Date(d.waktu_selesai).toLocaleDateString('id-ID', {
         weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
@@ -187,45 +181,40 @@ function calculateRekap(data: PesertaDetail[]) {
     }
   })
 
-  // Rekap per Romo
+  // Rekap per Romo (dari snapshot peserta, hanya yang COMPLETED)
   const romoMap: any = {}
-  pesertaMendaftar.forEach(d => {
+  data.forEach(d => {
     if (isSelesai(d)) {
-      const romoName = 
-        (d.romo_nama && d.romo_nama.trim() !== '' && d.romo_nama !== '-') 
-          ? d.romo_nama 
-          : 'Tidak Diketahui'
+      const romoName = (d.romo_nama && d.romo_nama.trim() !== '' && d.romo_nama !== '-')
+        ? d.romo_nama : 'Tidak Diketahui'
       romoMap[romoName] = (romoMap[romoName] || 0) + 1
     }
   })
 
   // Rekap per Ruang
   const ruangMap: any = {}
-  pesertaMendaftar.forEach(d => {
+  data.forEach(d => {
     if (isSelesai(d)) {
       const ruangName = d.rekonsiliasi_ruang?.nama_ruang || 'Tidak Diketahui'
       const nomorRuang = d.rekonsiliasi_ruang?.nomor_ruang || 999
-      if (!ruangMap[ruangName]) {
-        ruangMap[ruangName] = { count: 0, nomor: nomorRuang }
-      }
+      if (!ruangMap[ruangName]) ruangMap[ruangName] = { count: 0, nomor: nomorRuang }
       ruangMap[ruangName].count++
     }
   })
 
   setRekap({
     totalDaftar,
+    totalTransfer,
+    totalSemua,
     totalWaiting,
     totalDilayani,
     totalSedangDilayani,
     perSesi: Object.entries(sesiMap)
-      .map(([key, val]) => ({ name: key, ...(val as any) })),
+      .map(([key, val]) => ({ name: key, ...(val as any) }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'id-ID')),
     perTanggal: Object.entries(tanggalMap)
       .map(([key, val]) => ({ name: key, count: val as number }))
-      .sort((a, b) => {
-        const dateA = new Date(a.name)
-        const dateB = new Date(b.name)
-        return dateB.getTime() - dateA.getTime()
-      }),
+      .sort((a, b) => new Date(b.name).getTime() - new Date(a.name).getTime()),
     perRomo: Object.entries(romoMap)
       .map(([key, val]) => ({ name: key, count: val as number }))
       .sort((a, b) => a.name.localeCompare(b.name, 'id-ID')),
@@ -378,46 +367,41 @@ function calculateRekap(data: PesertaDetail[]) {
               Peserta hasil transfer dari sesi lain tidak dihitung.
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-              {/* 1. Total Mendaftar */}
-              <div className="bg-gradient-to-br from-blue-500 to-blue-600 p-6 rounded-xl shadow-lg text-white">
-                <p className="text-blue-100 text-sm font-medium">Total Mendaftar</p>
-                <p className="text-4xl font-bold mt-2">{rekap.totalDaftar}</p>
-                <p className="text-xs text-blue-200 mt-1">Mendaftar setelah sesi dibuka</p>
+            <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+              <div className="bg-gradient-to-br from-blue-500 to-blue-600 p-5 rounded-xl shadow-lg text-white">
+                <p className="text-blue-100 text-xs font-medium">Mendaftar Asli</p>
+                <p className="text-3xl font-bold mt-2">{rekap.totalDaftar}</p>
+                <p className="text-[10px] text-blue-200 mt-1">Daftar saat sesi dibuka</p>
               </div>
-
-              {/* 2. Total Waiting */}
-              <div className="bg-gradient-to-br from-gray-500 to-gray-600 p-6 rounded-xl shadow-lg text-white">
-                <p className="text-gray-100 text-sm font-medium">Masih Mengantri</p>
-                <p className="text-4xl font-bold mt-2">{rekap.totalWaiting}</p>
-                <p className="text-xs text-gray-200 mt-1">Belum dilayani</p>
+              <div className="bg-gradient-to-br from-orange-500 to-orange-600 p-5 rounded-xl shadow-lg text-white">
+                <p className="text-orange-100 text-xs font-medium">Ditransfer Masuk</p>
+                <p className="text-3xl font-bold mt-2">{rekap.totalTransfer}</p>
+                <p className="text-[10px] text-orange-200 mt-1">Pindahan dari sesi lain</p>
               </div>
-
-              {/* 3. Sedang Dilayani */}
-              <div className="bg-gradient-to-br from-amber-500 to-amber-600 p-6 rounded-xl shadow-lg text-white">
-                <p className="text-amber-100 text-sm font-medium">Sedang Dilayani</p>
-                <p className="text-4xl font-bold mt-2">{rekap.totalSedangDilayani}</p>
-                <p className="text-xs text-amber-200 mt-1">ALLOCATED/CALLED/SERVING</p>
+              <div className="bg-gradient-to-br from-indigo-500 to-indigo-600 p-5 rounded-xl shadow-lg text-white">
+                <p className="text-indigo-100 text-xs font-medium">Total di Sesi Ini</p>
+                <p className="text-3xl font-bold mt-2">{rekap.totalSemua}</p>
+                <p className="text-[10px] text-indigo-200 mt-1">Asli + Transfer</p>
               </div>
-
-              {/* 4. Total Dilayani */}
-              <div className="bg-gradient-to-br from-green-500 to-green-600 p-6 rounded-xl shadow-lg text-white">
-                <p className="text-green-100 text-sm font-medium">Sudah Dilayani</p>
-                <p className="text-4xl font-bold mt-2">{rekap.totalDilayani}</p>
-                <p className="text-xs text-green-200 mt-1">COMPLETED</p>
+              <div className="bg-gradient-to-br from-gray-500 to-gray-600 p-5 rounded-xl shadow-lg text-white">
+                <p className="text-gray-100 text-xs font-medium">Masih Mengantri</p>
+                <p className="text-3xl font-bold mt-2">{rekap.totalWaiting}</p>
+                <p className="text-[10px] text-gray-200 mt-1">Belum dilayani</p>
+              </div>
+              <div className="bg-gradient-to-br from-green-500 to-green-600 p-5 rounded-xl shadow-lg text-white">
+                <p className="text-green-100 text-xs font-medium">Sudah Dilayani</p>
+                <p className="text-3xl font-bold mt-2">{rekap.totalDilayani}</p>
+                <p className="text-[10px] text-green-200 mt-1">COMPLETED</p>
               </div>
             </div>
 
             {/* Info Tambahan: Total di Database */}
             <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3 text-sm text-yellow-800 flex justify-between items-center">
               <span>
-                📊 <strong>Total peserta di database untuk filter ini:</strong> {dataPeserta.length} orang 
-                (termasuk hasil transfer dari sesi lain)
+                📊 <strong>Total peserta di sesi ini:</strong> {rekap.totalSemua} orang 
+                ({rekap.totalDaftar} mendaftar asli + {rekap.totalTransfer} hasil transfer)
               </span>
-              <span className="text-xs text-yellow-600">
-                {dataPeserta.length - rekap.totalDaftar} hasil transfer
-              </span>
-            </div>
+            </div>  
           </div>
 
           {/* REKAP PER SESI */}
@@ -426,33 +410,36 @@ function calculateRekap(data: PesertaDetail[]) {
               <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
                 <h3 className="text-lg font-semibold text-gray-900">Rekapitulasi per Sesi</h3>
               </div>
-              <table className="min-w-[600px] divide-y divide-gray-200">
+              <table className="min-w-[700px] divide-y divide-gray-200">
                 <thead className="bg-gray-50">
                   <tr>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nama Sesi</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Total Mendaftar</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Total Dilayani</th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Mendaftar Asli</th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ditransfer Masuk</th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Total di Sesi</th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Dilayani</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Tingkat Pelayanan</th>
                   </tr>
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
                   {rekap.perSesi.length === 0 ? (
-                    <tr>
-                      <td colSpan={4} className="px-6 py-4 text-center text-gray-500">
-                        Tidak ada data untuk filter ini
-                      </td>
-                    </tr>
+                    <tr><td colSpan={6} className="px-6 py-4 text-center text-gray-500">Tidak ada data untuk filter ini</td></tr>
                   ) : (
-                    rekap.perSesi.map((item, idx) => (
-                      <tr key={idx}>
-                        <td className="px-6 py-4 text-sm font-medium text-gray-900">{item.name}</td>
-                        <td className="px-6 py-4 text-sm text-gray-500">{item.daftar}</td>
-                        <td className="px-6 py-4 text-sm text-green-600 font-bold">{item.dilayani}</td>
-                        <td className="px-6 py-4 text-sm text-gray-500">
-                          {item.daftar > 0 ? Math.round((item.dilayani / item.daftar) * 100) : 0}%
-                        </td>
-                      </tr>
-                    ))
+                    rekap.perSesi.map((item, idx) => {
+                      const total = item.daftar + item.transfer
+                      return (
+                        <tr key={idx}>
+                          <td className="px-6 py-4 text-sm font-medium text-gray-900">{item.name}</td>
+                          <td className="px-6 py-4 text-sm text-blue-600 font-bold">{item.daftar}</td>
+                          <td className="px-6 py-4 text-sm text-orange-600 font-medium">{item.transfer}</td>
+                          <td className="px-6 py-4 text-sm text-gray-700">{total}</td>
+                          <td className="px-6 py-4 text-sm text-green-600 font-bold">{item.dilayani}</td>
+                          <td className="px-6 py-4 text-sm text-gray-500">
+                            {total > 0 ? Math.round((item.dilayani / total) * 100) : 0}%
+                          </td>
+                        </tr>
+                      )
+                    })
                   )}
                 </tbody>
               </table>
