@@ -72,6 +72,30 @@ const THEMES = [
       '--blink-color': '#a78bfa',
     }
   },
+    {
+    name: 'Classic White',
+    vars: {
+      '--bg': '#ffffff', '--header-bg': '#f8fafc', '--card-bg': '#ffffff',
+      '--card-border': '#e2e8f0', '--text-main': '#0f172a', '--text-sub': '#64748b',
+      '--accent': '#1e3a8a', '--footer-bg': '#1e3a8a',
+      '--called-text': '#dc2626', '--called-bg': 'rgba(220,38,38,0.08)', '--called-border': '#991b1b',
+      '--waiting-text': '#1e40af', '--waiting-bg': 'rgba(30,64,175,0.08)', '--waiting-border': '#1e3a8a',
+      '--tunda-text': '#166534', '--tunda-bg': 'rgba(22,101,52,0.08)', '--tunda-border': '#166534',
+      '--blink-color': '#dc2626',
+    }
+  },
+  {
+    name: 'Warm Cream',
+    vars: {
+      '--bg': '#fefce8', '--header-bg': '#fef9c3', '--card-bg': '#fefce8',
+      '--card-border': '#eab308', '--text-main': '#422006', '--text-sub': '#713f12',
+      '--accent': '#a16207', '--footer-bg': '#713f12',
+      '--called-text': '#991b1b', '--called-bg': 'rgba(153,27,27,0.08)', '--called-border': '#7f1d1d',
+      '--waiting-text': '#854d0e', '--waiting-bg': 'rgba(133,77,14,0.08)', '--waiting-border': '#713f12',
+      '--tunda-text': '#166534', '--tunda-bg': 'rgba(22,101,52,0.08)', '--tunda-border': '#166534',
+      '--blink-color': '#a16207',
+    }
+  },
 ]
 
 function getInitials(nama: string): string {
