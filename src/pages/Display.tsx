@@ -20,88 +20,133 @@ interface Ruang {
   peserta: Peserta[]
 }
 
-// ✅ FUNGSI BUNYI: Web Audio API (beep) - tidak perlu file MP3
+// ==========================================================
+// ✨ BARU: DEFINISI 4 TEMA WARNA (CSS Variables)
+// ==========================================================
+const THEMES = [
+  {
+    name: 'Midnight Slate',
+    vars: {
+      '--bg': '#0f172a', '--header-bg': '#1e293b', '--card-bg': '#1e293b',
+      '--card-border': '#334155', '--text-main': '#ffffff', '--text-sub': '#94a3b8',
+      '--accent': '#818cf8', '--footer-bg': '#312e81',
+      '--called-text': '#facc15', '--called-bg': 'rgba(250,204,21,0.12)', '--called-border': '#ca8a04',
+      '--waiting-text': '#93c5fd', '--waiting-bg': 'rgba(59,130,246,0.15)', '--waiting-border': '#1e40af',
+      '--tunda-text': '#34d399', '--tunda-bg': 'rgba(16,185,129,0.12)', '--tunda-border': '#059669',
+      '--blink-color': '#eab308',
+    }
+  },
+  {
+    name: 'Royal Navy',
+    vars: {
+      '--bg': '#0a1628', '--header-bg': '#12233f', '--card-bg': '#12233f',
+      '--card-border': '#1e3a5f', '--text-main': '#e0f2fe', '--text-sub': '#7dd3fc',
+      '--accent': '#38bdf8', '--footer-bg': '#0c4a6e',
+      '--called-text': '#fb923c', '--called-bg': 'rgba(251,146,60,0.12)', '--called-border': '#ea580c',
+      '--waiting-text': '#a5f3fc', '--waiting-bg': 'rgba(34,211,238,0.12)', '--waiting-border': '#0891b2',
+      '--tunda-text': '#4ade80', '--tunda-bg': 'rgba(74,222,128,0.12)', '--tunda-border': '#16a34a',
+      '--blink-color': '#38bdf8',
+    }
+  },
+  {
+    name: 'Liturgical Green',
+    vars: {
+      '--bg': '#052e16', '--header-bg': '#14532d', '--card-bg': '#14532d',
+      '--card-border': '#166534', '--text-main': '#f0fdf4', '--text-sub': '#86efac',
+      '--accent': '#4ade80', '--footer-bg': '#166534',
+      '--called-text': '#fde047', '--called-bg': 'rgba(253,224,71,0.12)', '--called-border': '#ca8a04',
+      '--waiting-text': '#bbf7d0', '--waiting-bg': 'rgba(134,239,172,0.12)', '--waiting-border': '#16a34a',
+      '--tunda-text': '#5eead4', '--tunda-bg': 'rgba(94,234,212,0.12)', '--tunda-border': '#0d9488',
+      '--blink-color': '#fde047',
+    }
+  },
+  {
+    name: 'Liturgical Purple',
+    vars: {
+      '--bg': '#2e1065', '--header-bg': '#4c1d95', '--card-bg': '#4c1d95',
+      '--card-border': '#5b21b6', '--text-main': '#f5f3ff', '--text-sub': '#c4b5fd',
+      '--accent': '#a78bfa', '--footer-bg': '#5b21b6',
+      '--called-text': '#fbbf24', '--called-bg': 'rgba(251,191,36,0.12)', '--called-border': '#d97706',
+      '--waiting-text': '#ddd6fe', '--waiting-bg': 'rgba(221,214,254,0.12)', '--waiting-border': '#7c3aed',
+      '--tunda-text': '#f0abfc', '--tunda-bg': 'rgba(240,171,252,0.12)', '--tunda-border': '#c026d3',
+      '--blink-color': '#a78bfa',
+    }
+  },
+]
+
+// Helper ambil inisial nama paroki (fallback watermark)
+function getInitials(nama: string): string {
+  if (!nama || nama === 'Paroki') return 'SAR'
+  const words = nama.split(/\s+/).filter(w => w.length > 0)
+  if (words.length >= 2) return (words[0][0] + words[1][0]).toUpperCase()
+  return nama.slice(0, 2).toUpperCase()
+}
+
+// ✅ FUNGSI BUNYI: Web Audio API (beep)
 function playBeep(frequency: number = 800, duration: number = 200, volume: number = 0.3) {
   try {
     const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)()
     const oscillator = audioContext.createOscillator()
     const gainNode = audioContext.createGain()
-    
     oscillator.connect(gainNode)
     gainNode.connect(audioContext.destination)
-    
     oscillator.frequency.value = frequency
     gainNode.gain.value = volume
-    
     oscillator.start()
-    setTimeout(() => {
-      oscillator.stop()
-      audioContext.close()
-    }, duration)
-  } catch (err) {
-    console.log('Beep error:', err)
-  }
+    setTimeout(() => { oscillator.stop(); audioContext.close() }, duration)
+  } catch (err) { console.log('Beep error:', err) }
 }
 
-// ✅ FUNGSI BUNYI: MP3 (kalau file ada)
+// ✅ FUNGSI BUNYI: MP3
 function playMP3(filename: string, volume: number = 0.3): Promise<boolean> {
   return new Promise((resolve) => {
     try {
       const audio = new Audio(`/${filename}`)
       audio.volume = volume
-      audio.oncanplaythrough = () => {
-        audio.play().then(() => resolve(true)).catch(() => resolve(false))
-      }
+      audio.oncanplaythrough = () => { audio.play().then(() => resolve(true)).catch(() => resolve(false)) }
       audio.onerror = () => resolve(false)
-    } catch (err) {
-      resolve(false)
-    }
+    } catch (err) { resolve(false) }
   })
 }
 
 export function Display() {
   const { profile } = useAuth()
   const [searchParams] = useSearchParams()
-  
+
   const [infoSesi, setInfoSesi] = useState({ nama_paroki: '', sesi: '', hari: '', tanggal: '', jam_mulai: '', jam_selesai: '' })
+  const [logoUrl, setLogoUrl] = useState<string>('')          // ✨ BARU
   const [ruangList, setRuangList] = useState<Ruang[]>([])
   const [deferredList, setDeferredList] = useState<Peserta[]>([])
   const [totalWaiting, setTotalWaiting] = useState(0)
   const [currentTime, setCurrentTime] = useState(new Date())
   const [errorMessage, setErrorMessage] = useState('')
 
-  // ✅ STATE: Audio enabled (default false, user harus klik tombol)
-  const [audioEnabled, setAudioEnabled] = useState<boolean>(() => {
-    const saved = localStorage.getItem('display_audio_enabled')
-    return saved === 'true'
+  const [audioEnabled, setAudioEnabled] = useState<boolean>(() => localStorage.getItem('display_audio_enabled') === 'true')
+  const [showHeader, setShowHeader] = useState<boolean>(() => localStorage.getItem('display_show_header') !== 'false')
+  const [showTunda, setShowTunda] = useState<boolean>(() => localStorage.getItem('display_show_tunda') !== 'false')
+
+  // ✨ BARU: state tema
+  const [themeIndex, setThemeIndex] = useState<number>(() => {
+    const saved = parseInt(localStorage.getItem('display_theme') || '0', 10)
+    return isNaN(saved) ? 0 : Math.min(Math.max(saved, 0), THEMES.length - 1)
   })
 
-  // ✅ STATE INTERAKTIF
-  const [showHeader, setShowHeader] = useState<boolean>(() => {
-    const saved = localStorage.getItem('display_show_header')
-    return saved !== 'false'
-  })
-  const [showTunda, setShowTunda] = useState<boolean>(() => {
-    const saved = localStorage.getItem('display_show_tunda')
-    return saved !== 'false'
-  })
-
-  // ✅ STATE: Ruang yang sedang berkedip
   const [blinkingRooms, setBlinkingRooms] = useState<Set<string>>(new Set())
-
-  // ✅ TRACKING
   const previousCalledRef = useRef<Set<string>>(new Set())
   const previousAllocatedRef = useRef<Set<string>>(new Set())
 
   useEffect(() => { localStorage.setItem('display_show_header', String(showHeader)) }, [showHeader])
   useEffect(() => { localStorage.setItem('display_show_tunda', String(showTunda)) }, [showTunda])
   useEffect(() => { localStorage.setItem('display_audio_enabled', String(audioEnabled)) }, [audioEnabled])
+  useEffect(() => { localStorage.setItem('display_theme', String(themeIndex)) }, [themeIndex]) // ✨ BARU
 
-  // ✅ KEYBOARD SHORTCUT
+  // ✨ BARU: shortcut angka 1-4 untuk ganti tema
   useEffect(() => {
     const handleKeyPress = (e: KeyboardEvent) => {
       if (e.key === 'h' || e.key === 'H') setShowHeader(prev => !prev)
       if (e.key === 't' || e.key === 'T') setShowTunda(prev => !prev)
+      const n = parseInt(e.key, 10)
+      if (n >= 1 && n <= THEMES.length) setThemeIndex(n - 1)
     }
     window.addEventListener('keydown', handleKeyPress)
     return () => window.removeEventListener('keydown', handleKeyPress)
@@ -112,46 +157,27 @@ export function Display() {
     return () => clearInterval(timer)
   }, [])
 
-  // ✅ FUNGSI: Tambahkan ruang ke daftar berkedip
   function triggerBlink(roomIds: string[]) {
     if (roomIds.length === 0) return
-    
-    setBlinkingRooms(prev => {
-      const newSet = new Set(prev)
-      roomIds.forEach(id => newSet.add(id))
-      return newSet
-    })
-
+    setBlinkingRooms(prev => { const s = new Set(prev); roomIds.forEach(id => s.add(id)); return s })
     setTimeout(() => {
-      setBlinkingRooms(prev => {
-        const newSet = new Set(prev)
-        roomIds.forEach(id => newSet.delete(id))
-        return newSet
-      })
+      setBlinkingRooms(prev => { const s = new Set(prev); roomIds.forEach(id => s.delete(id)); return s })
     }, 2500)
   }
 
-  // ✅ FUNGSI: Play sound (MP3优先, fallback ke beep)
   async function playNotification(type: 'called' | 'allocated') {
     if (!audioEnabled) return
-    
     if (type === 'called') {
-      // Coba MP3 dulu
-      const success = await playMP3('elevator.mp3', 0.4)
-      if (!success) {
-        // Fallback ke beep
-        playBeep(600, 300, 0.3)
-      }
+      const ok = await playMP3('elevator.mp3', 0.4)
+      if (!ok) playBeep(600, 300, 0.3)
     } else {
-      const success = await playMP3('dragon.mp3', 0.3)
-      if (!success) {
-        playBeep(800, 200, 0.2)
-      }
+      const ok = await playMP3('dragon.mp3', 0.3)
+      if (!ok) playBeep(800, 200, 0.2)
     }
   }
 
   useEffect(() => {
-    fetchData() 
+    fetchData()
     const intervalId = setInterval(() => { fetchData() }, 2000)
     return () => clearInterval(intervalId)
   }, [])
@@ -159,11 +185,7 @@ export function Display() {
   async function fetchData() {
     setErrorMessage('')
     const currentTenantId = profile?.tenant_id || searchParams.get('tenant_id')
-
-    if (!currentTenantId) {
-      setErrorMessage("Akses Ditolak: Tidak ada ID Paroki.")
-      return
-    }
+    if (!currentTenantId) { setErrorMessage("Akses Ditolak: Tidak ada ID Paroki."); return }
 
     const { data: sesiData, error } = await supabase
       .from('rekonsiliasi_sesi')
@@ -177,8 +199,7 @@ export function Display() {
     if (sesiData && sesiData.length > 1) {
       setErrorMessage("⚠️ PERINGATAN: Ditemukan lebih dari 1 Sesi berstatus OPEN.")
       setRuangList([]); setDeferredList([]); setTotalWaiting(0)
-      previousCalledRef.current = new Set()
-      previousAllocatedRef.current = new Set()
+      previousCalledRef.current = new Set(); previousAllocatedRef.current = new Set()
       return
     }
 
@@ -186,13 +207,15 @@ export function Display() {
       const sesi = sesiData[0]
       const pekanData = sesi.rekonsiliasi_pekan as any
 
+      // ✨ BARU: ambil logo_url juga
       const { data: tenantData } = await supabase
         .from('tenants')
-        .select('nama_paroki')
+        .select('nama_paroki, logo_url')
         .eq('id', currentTenantId)
         .single()
 
       const namaParoki = tenantData?.nama_paroki || 'Paroki'
+      setLogoUrl(tenantData?.logo_url || '')   // ✨ BARU
       const namaPekan = pekanData?.nama_pekan || 'Sesi'
 
       setInfoSesi({
@@ -207,8 +230,7 @@ export function Display() {
       const { count } = await supabase
         .from('rekonsiliasi_peserta')
         .select('*', { count: 'exact', head: true })
-        .eq('id_sesi', sesi.id_sesi)
-        .eq('status', 'WAITING')
+        .eq('id_sesi', sesi.id_sesi).eq('status', 'WAITING')
       setTotalWaiting(count || 0)
 
       const { data: ruangData } = await supabase
@@ -220,83 +242,60 @@ export function Display() {
 
       if (ruangData && ruangData.length > 0) {
         const ruangIds = ruangData.map((r: any) => r.id_ruang)
-        
         const { data: pesertaData } = await supabase
           .from('rekonsiliasi_peserta')
           .select('id_peserta, nomor_antrian, prefix, is_priority, status, id_ruang')
           .in('id_ruang', ruangIds)
           .in('status', ['ALLOCATED', 'CALLED'])
-          .order('is_priority', { ascending: false })
-          .order('nomor_antrian', { ascending: true })
+          .order('is_priority', { ascending: false }).order('nomor_antrian', { ascending: true })
 
         const { data: deferData } = await supabase
           .from('rekonsiliasi_peserta')
           .select('id_peserta, nomor_antrian, prefix, is_priority, status, id_ruang')
-          .eq('id_sesi', sesi.id_sesi)
-          .eq('status', 'DEFERRED')
-          .order('is_priority', { ascending: false })
-          .order('nomor_antrian', { ascending: true })
+          .eq('id_sesi', sesi.id_sesi).eq('status', 'DEFERRED')
+          .order('is_priority', { ascending: false }).order('nomor_antrian', { ascending: true })
 
         const mappedRuang: Ruang[] = ruangData.map((r: any) => ({
           ...r,
           peserta: (pesertaData || []).filter((p: any) => p.id_ruang === r.id_ruang)
         }))
 
-        // ✅ DETEKSI PERUBAHAN
         const currentCalled = new Set<string>()
         const currentAllocated = new Set<string>()
         const newCalledRoomIds = new Set<string>()
         const newAllocatedRoomIds = new Set<string>()
-        
         pesertaData?.forEach((p: any) => {
           if (p.status === 'CALLED') {
             currentCalled.add(p.id_peserta)
-            if (!previousCalledRef.current.has(p.id_peserta)) {
-              newCalledRoomIds.add(p.id_ruang)
-            }
+            if (!previousCalledRef.current.has(p.id_peserta)) newCalledRoomIds.add(p.id_ruang)
           }
           if (p.status === 'ALLOCATED') {
             currentAllocated.add(p.id_peserta)
-            if (!previousAllocatedRef.current.has(p.id_peserta)) {
-              newAllocatedRoomIds.add(p.id_ruang)
-            }
+            if (!previousAllocatedRef.current.has(p.id_peserta)) newAllocatedRoomIds.add(p.id_ruang)
           }
         })
-
         const prevCalled = previousCalledRef.current
         const prevAllocated = previousAllocatedRef.current
-
         const hasNewCalled = newCalledRoomIds.size > 0
         const hasNewAllocated = newAllocatedRoomIds.size > 0
-
         previousCalledRef.current = currentCalled
         previousAllocatedRef.current = currentAllocated
-
         const isInitialLoad = prevCalled.size === 0 && prevAllocated.size === 0
-
-        // ✅ BUNYI + BERKEDIP
         if (!isInitialLoad) {
-          if (hasNewCalled) {
-            playNotification('called')
-            triggerBlink(Array.from(newCalledRoomIds))
-          } else if (hasNewAllocated) {
-            playNotification('allocated')
-            triggerBlink(Array.from(newAllocatedRoomIds))
-          }
+          if (hasNewCalled) { playNotification('called'); triggerBlink(Array.from(newCalledRoomIds)) }
+          else if (hasNewAllocated) { playNotification('allocated'); triggerBlink(Array.from(newAllocatedRoomIds)) }
         }
-
         setRuangList(mappedRuang)
         setDeferredList(deferData || [])
       } else {
         setRuangList([]); setDeferredList([])
-        previousCalledRef.current = new Set()
-        previousAllocatedRef.current = new Set()
+        previousCalledRef.current = new Set(); previousAllocatedRef.current = new Set()
       }
     } else {
       setInfoSesi({ nama_paroki: 'Belum Ada Sesi', sesi: '', hari: '', tanggal: '', jam_mulai: '', jam_selesai: '' })
+      setLogoUrl('')   // ✨ BARU
       setTotalWaiting(0); setRuangList([]); setDeferredList([])
-      previousCalledRef.current = new Set()
-      previousAllocatedRef.current = new Set()
+      previousCalledRef.current = new Set(); previousAllocatedRef.current = new Set()
     }
   }
 
@@ -304,22 +303,64 @@ export function Display() {
     const prefix = peserta.prefix || 'A'
     return `${prefix}-${peserta.nomor_antrian.toString().padStart(3, '0')}`
   }
-
   const formatTanggal = (dateStr: string) => {
     if (!dateStr) return ''
     return new Date(dateStr).toLocaleDateString('id-ID', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
   }
 
+  // ✨ BARU: ambil CSS vars tema aktif
+  const theme = THEMES[themeIndex]
+  const cssVars = theme.vars as any
+
   return (
-    <div className="min-h-screen bg-slate-900 text-white flex flex-col overflow-hidden font-sans relative">
-      
-      {/* ✅ TOMBOL AUDIO ENABLE (pojok kanan atas, kecil) */}
+    <div
+      className="min-h-screen text-white flex flex-col overflow-hidden font-sans relative transition-colors duration-500"
+      style={{ ...cssVars, backgroundColor: 'var(--bg)' }}
+    >
+      {/* ✨ BARU: WATERMARK LOGO PAROKI DI TENGAH LAYAR */}
+      <div className="absolute inset-0 z-0 flex items-center justify-center pointer-events-none select-none overflow-hidden">
+        {logoUrl ? (
+          <img
+            src={logoUrl}
+            alt="Logo Paroki"
+            className="w-[45%] max-h-[60%] object-contain"
+            style={{ opacity: 0.07 }}
+          />
+        ) : (
+          <span
+            className="font-black tracking-tighter"
+            style={{ fontSize: '32vh', opacity: 0.06, color: 'var(--text-sub)', lineHeight: 1 }}
+          >
+            {getInitials(infoSesi.nama_paroki)}
+          </span>
+        )}
+      </div>
+
+      {/* ✨ BARU: PANEL PEMILIH TEMA (pojok kiri atas) */}
+      <div className="fixed top-3 left-3 z-50 flex items-center gap-1 bg-black/30 backdrop-blur-sm rounded-full px-2 py-1 border border-white/10">
+        <span className="text-[10px] text-white/60 pl-1 pr-0.5">Tema:</span>
+        {THEMES.map((t, i) => (
+          <button
+            key={i}
+            onClick={() => setThemeIndex(i)}
+            title={t.name}
+            className={`w-7 h-7 rounded-full text-xs font-bold border transition-all ${
+              themeIndex === i
+                ? 'border-white scale-110 shadow-lg'
+                : 'border-white/20 opacity-60 hover:opacity-100'
+            }`}
+            style={{ background: t.vars['--accent'], color: t.vars['--bg'] }}
+          >
+            {i + 1}
+          </button>
+        ))}
+      </div>
+
+      {/* ✅ TOMBOL AUDIO ENABLE (pojok kanan atas) */}
       <button
         onClick={() => setAudioEnabled(!audioEnabled)}
         className={`fixed top-3 right-3 z-50 w-10 h-10 flex items-center justify-center rounded-full shadow-lg transition-all ${
-          audioEnabled 
-            ? 'bg-green-600 hover:bg-green-700 text-white' 
-            : 'bg-slate-700 hover:bg-slate-600 text-slate-400'
+          audioEnabled ? 'bg-green-600 hover:bg-green-700 text-white' : 'bg-slate-700 hover:bg-slate-600 text-slate-400'
         }`}
         title={audioEnabled ? 'Audio Aktif (klik untuk mute)' : 'Audio Mati (klik untuk aktifkan)'}
       >
@@ -328,32 +369,32 @@ export function Display() {
 
       {/* ✅ HEADER */}
       {showHeader && (
-        <header className="bg-slate-800 border-b-2 border-indigo-600 px-4 py-2 flex justify-between items-center shadow-lg">
+        <header className="relative z-10 border-b-2 px-4 py-2 flex justify-between items-center shadow-lg"
+          style={{ backgroundColor: 'var(--header-bg)', borderColor: 'var(--accent)' }}>
           <div>
-            <h1 className="text-2xl font-bold text-indigo-400">SISTEM ANTRIAN REKONSILIASI</h1>
-            <p className="text-sm text-slate-300">{infoSesi.nama_paroki} • {infoSesi.sesi}</p>
-            <p className="text-xs text-slate-400">{formatTanggal(infoSesi.tanggal)} | {infoSesi.jam_mulai} - {infoSesi.jam_selesai} WIB</p>
+            <h1 className="text-2xl font-bold" style={{ color: 'var(--accent)' }}>SISTEM ANTRIAN REKONSILIASI</h1>
+            <p className="text-sm" style={{ color: 'var(--text-sub)' }}>{infoSesi.nama_paroki} • {infoSesi.sesi}</p>
+            <p className="text-xs" style={{ color: 'var(--text-sub)' }}>{formatTanggal(infoSesi.tanggal)} | {infoSesi.jam_mulai} - {infoSesi.jam_selesai} WIB</p>
           </div>
-          
           <div className="text-right">
-            <p className="text-xl font-mono font-semibold text-slate-300 tracking-wider">
+            <p className="text-xl font-mono font-semibold tracking-wider" style={{ color: 'var(--text-sub)' }}>
               {currentTime.toLocaleTimeString('id-ID')}
             </p>
             <div className="mt-1 flex items-baseline justify-end gap-2">
-              <span className="text-sm text-slate-400 font-medium">Sisa Antrian:</span>
-              <span className="text-3xl font-extrabold text-yellow-400 drop-shadow-md">
+              <span className="text-sm font-medium" style={{ color: 'var(--text-sub)' }}>Sisa Antrian:</span>
+              <span className="text-3xl font-extrabold drop-shadow-md" style={{ color: 'var(--called-text)' }}>
                 {totalWaiting}
               </span>
-              <span className="text-sm text-slate-400 font-medium">Orang</span>
+              <span className="text-sm font-medium" style={{ color: 'var(--text-sub)' }}>Orang</span>
             </div>
           </div>
         </header>
       )}
 
       {/* MAIN CONTENT */}
-      <main className="flex-1 p-3 flex gap-3 overflow-hidden relative">
+      <main className="relative z-10 flex-1 p-3 flex gap-3 overflow-hidden">
         {errorMessage && (
-          <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-900/95 backdrop-blur-sm p-8">
+          <div className="absolute inset-0 z-50 flex items-center justify-center p-8" style={{ backgroundColor: 'var(--bg)' }}>
             <div className="bg-red-900/50 border-4 border-red-500 rounded-2xl p-8 max-w-2xl text-center shadow-2xl animate-pulse">
               <h2 className="text-3xl font-bold text-red-400 mb-4">⚠️ PERHATIAN</h2>
               <p className="text-xl text-white font-medium">{errorMessage}</p>
@@ -364,10 +405,8 @@ export function Display() {
         {!errorMessage && (
           <div className="flex-1 overflow-y-auto">
             <div className="grid grid-cols-[repeat(auto-fill,minmax(280px,1fr))] gap-3 auto-rows-fr">
-              
-              {/* === RUANG-RUANG === */}
               {ruangList.length === 0 ? (
-                <div className="col-span-full flex items-center justify-center h-48 text-slate-500 text-xl">
+                <div className="col-span-full flex items-center justify-center h-48 text-xl" style={{ color: 'var(--text-sub)' }}>
                   {infoSesi.nama_paroki === 'Belum Ada Sesi' ? 'Belum ada sesi yang dibuka.' : 'Belum ada ruang aktif.'}
                 </div>
               ) : (
@@ -376,43 +415,40 @@ export function Display() {
                   const allocated = ruang.peserta.filter((p: any) => p.status === 'ALLOCATED')
                   const isPaused = ruang.status === 'PAUSE'
                   const isBlinking = blinkingRooms.has(ruang.id_ruang)
-                  
-                  const judulRuang = ruang.nama_ruang && ruang.nama_ruang.trim() !== '' 
-                    ? ruang.nama_ruang 
-                    : `RUANG ${ruang.nomor_ruang}`
-                  
+                  const judulRuang = ruang.nama_ruang && ruang.nama_ruang.trim() !== '' ? ruang.nama_ruang : `RUANG ${ruang.nomor_ruang}`
+
                   return (
-                    <div 
-                      key={ruang.id_ruang} 
+                    <div
+                      key={ruang.id_ruang}
                       className={`rounded-xl p-3 border flex flex-col shadow-lg transition-all duration-300 relative min-h-[200px] ${
-                        isBlinking 
-                          ? 'animate-blink border-yellow-400'
-                          : isPaused 
-                            ? 'bg-slate-800/50 border-slate-600 opacity-60 grayscale' 
-                            : 'bg-slate-800 border-slate-700'
+                        isBlinking ? 'animate-blink' : isPaused ? 'opacity-60 grayscale' : ''
                       }`}
+                      style={{
+                        backgroundColor: 'var(--card-bg)',
+                        borderColor: isBlinking ? 'var(--blink-color)' : 'var(--card-border)'
+                      }}
                     >
                       <div className={`absolute top-0 right-0 px-2 py-1 rounded-bl-lg text-xs font-bold ${
-                        ruang.status === 'SERVING' ? 'bg-green-600 text-white' : 
-                        ruang.status === 'READY' ? 'bg-blue-600 text-white' : 
-                        ruang.status === 'PAUSE' ? 'bg-orange-600 text-white' :
-                        'bg-slate-600 text-slate-300'
-                      }`}>
-                        {ruang.status}
-                      </div>
+                        ruang.status === 'SERVING' ? 'bg-green-600 text-white' :
+                        ruang.status === 'READY' ? 'bg-blue-600 text-white' :
+                        ruang.status === 'PAUSE' ? 'bg-orange-600 text-white' : 'bg-slate-600 text-slate-300'
+                      }`}>{ruang.status}</div>
 
-                      <div className="mb-2 border-b border-slate-700 pb-2">
-                        <h2 className={`text-xl font-bold leading-tight ${isBlinking ? 'text-yellow-400' : 'text-white'}`}>
+                      <div className="mb-2 border-b pb-2" style={{ borderColor: 'var(--card-border)' }}>
+                        <h2 className={`text-xl font-bold leading-tight ${isBlinking ? '' : ''}`}
+                          style={{ color: isBlinking ? 'var(--blink-color)' : 'var(--text-main)' }}>
                           {judulRuang}
                         </h2>
                       </div>
 
                       {called.length > 0 && (
                         <div className="mb-2">
-                          <p className="text-base text-yellow-400 uppercase mb-2 font-bold tracking-wider">DIPANGGIL</p>
+                          <p className="text-base uppercase mb-2 font-bold tracking-wider" style={{ color: 'var(--called-text)' }}>DIPANGGIL</p>
                           <div className="flex flex-wrap gap-1">
                             {called.map((p: any) => (
-                              <span key={p.id_peserta} className="text-3xl font-bold text-yellow-400 bg-yellow-900/30 border-2 border-yellow-600 px-3 py-1 rounded animate-pulse">
+                              // ✨ PERBAIKAN: ukuran diturunkan (text-2xl, bukan 3xl) + beda warna + kedip
+                              <span key={p.id_peserta} className="text-2xl font-extrabold animate-pulse px-2 py-0.5 rounded border"
+                                style={{ color: 'var(--called-text)', backgroundColor: 'var(--called-bg)', borderColor: 'var(--called-border)' }}>
                                 {formatNomor(p)}
                               </span>
                             ))}
@@ -421,17 +457,18 @@ export function Display() {
                       )}
 
                       <div className="flex-1 min-h-0">
-                        <p className="text-base text-blue-400 uppercase mb-2 font-bold tracking-wider">MENUNGGU ({allocated.length})</p>
+                        <p className="text-base uppercase mb-2 font-bold tracking-wider" style={{ color: 'var(--waiting-text)' }}>MENUNGGU ({allocated.length})</p>
                         {allocated.length > 0 ? (
                           <div className="flex flex-wrap gap-1 max-h-32 overflow-y-auto">
                             {allocated.map((p: any) => (
-                              <span key={p.id_peserta} className="text-2xl font-semibold text-blue-300 bg-blue-900/30 border border-blue-800 px-2 py-1 rounded">
+                              <span key={p.id_peserta} className="text-xl font-semibold px-2 py-1 rounded border"
+                                style={{ color: 'var(--waiting-text)', backgroundColor: 'var(--waiting-bg)', borderColor: 'var(--waiting-border)' }}>
                                 {formatNomor(p)}
                               </span>
                             ))}
                           </div>
                         ) : (
-                          <p className="text-slate-600 text-xs">-</p>
+                          <p className="text-xs" style={{ color: 'var(--text-sub)' }}>-</p>
                         )}
                       </div>
                     </div>
@@ -441,39 +478,36 @@ export function Display() {
 
               {/* === KOLOM TUNDA === */}
               {showTunda && (
-                <div className="rounded-xl p-3 border border-emerald-700 bg-slate-800 flex flex-col shadow-lg relative min-h-[200px]">
-                  <div className="absolute top-0 right-0 px-2 py-1 rounded-bl-lg text-xs font-bold bg-emerald-600 text-white">
+                <div className="rounded-xl p-3 border flex flex-col shadow-lg relative min-h-[200px]"
+                  style={{ backgroundColor: 'var(--card-bg)', borderColor: 'var(--tunda-border)' }}>
+                  <div className="absolute top-0 right-0 px-2 py-1 rounded-bl-lg text-xs font-bold text-white" style={{ backgroundColor: 'var(--tunda-border)' }}>
                     ✅ TUNDA
                   </div>
-                  
-                  <div className="mb-2 border-b border-slate-700 pb-2">
-                    <h2 className="text-xl font-bold text-white">Hubungi Petugas Pintu</h2>
-                    <p className="text-xl font-bold text-white mt-1">TUNDA</p>
+                  <div className="mb-2 border-b pb-2" style={{ borderColor: 'var(--card-border)' }}>
+                    <h2 className="text-xl font-bold" style={{ color: 'var(--text-main)' }}>Hubungi Petugas Pintu</h2>
+                    <p className="text-xl font-bold mt-1" style={{ color: 'var(--tunda-text)' }}>TUNDA</p>
                   </div>
-
                   <div className="flex-1 min-h-0 overflow-y-auto space-y-2">
                     {deferredList.length === 0 ? (
-                      <div className="flex items-center justify-center h-32 text-slate-600 text-sm text-center">
-                        Tidak ada
-                      </div>
+                      <div className="flex items-center justify-center h-32 text-sm text-center" style={{ color: 'var(--text-sub)' }}>Tidak ada</div>
                     ) : (
                       deferredList.map((p: any) => (
-                        <div key={p.id_peserta} className="bg-emerald-900/30 border-2 border-emerald-600 rounded-lg p-3 text-center">
-                          <span className="text-3xl font-bold text-emerald-400">{formatNomor(p)}</span>
+                        <div key={p.id_peserta} className="border-2 rounded-lg p-3 text-center"
+                          style={{ backgroundColor: 'var(--tunda-bg)', borderColor: 'var(--tunda-border)' }}>
+                          <span className="text-3xl font-bold" style={{ color: 'var(--tunda-text)' }}>{formatNomor(p)}</span>
                         </div>
                       ))
                     )}
                   </div>
                 </div>
               )}
-
             </div>
           </div>
         )}
       </main>
 
       {/* FOOTER */}
-      <footer className="bg-indigo-900 text-white py-2 overflow-hidden">
+      <footer className="relative z-10 text-white py-2 overflow-hidden" style={{ backgroundColor: 'var(--footer-bg)' }}>
         <div className="whitespace-nowrap animate-marquee text-sm font-medium">
           Silentium Sacrum • Harap mempersiapkan hati dan menjaga ketenangan. • Pastikan nomor antrian Anda sudah terpanggil sebelum memasuki ruang. • Tuhan memberkati.
         </div>
@@ -482,22 +516,11 @@ export function Display() {
       <style>{`
         @keyframes marquee { 0% { transform: translateX(0); } 100% { transform: translateX(-50%); } }
         .animate-marquee { animation: marquee 30s linear infinite; }
-        
         @keyframes blink {
-          0%, 100% { 
-            border-color: #eab308; 
-            box-shadow: 0 0 20px rgba(234, 179, 8, 0.6), 0 0 40px rgba(234, 179, 8, 0.3);
-            background-color: rgba(234, 179, 8, 0.1);
-          }
-          50% { 
-            border-color: transparent; 
-            box-shadow: none;
-            background-color: rgba(30, 41, 59, 1);
-          }
+          0%, 100% { border-color: var(--blink-color); box-shadow: 0 0 20px var(--blink-color), 0 0 40px var(--blink-color); }
+          50% { border-color: var(--card-border); box-shadow: none; }
         }
-        .animate-blink {
-          animation: blink 0.5s ease-in-out 5;
-        }
+        .animate-blink { animation: blink 0.5s ease-in-out 5; }
       `}</style>
     </div>
   )
