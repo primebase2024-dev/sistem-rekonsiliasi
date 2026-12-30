@@ -97,7 +97,7 @@ export function RuangDashboard() {
     }
   }, [selectedRuangId, ruangList])
 
-  async function fetchRuang() {
+async function fetchRuang() {
   setLoading(true)
 
   // 1. Ambil Sesi OPEN - gunakan maybeSingle() agar tidak crash jika kosong
@@ -123,7 +123,7 @@ export function RuangDashboard() {
   let query = supabase
     .from('rekonsiliasi_ruang')
     .select('id_ruang, nomor_ruang, nama_ruang, status, is_priority_room')
-
+    .order('nomor_ruang', { ascending: true })
   if (profile?.tenant_id) {
     query = query.eq('tenant_id', profile.tenant_id)
   }
