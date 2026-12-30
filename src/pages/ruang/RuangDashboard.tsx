@@ -211,11 +211,17 @@ export function RuangDashboard() {
     setShowRomoModal(true)
   }
 
-  async function saveRomo() {
-    if (!selectedRuang || !romoInput.trim()) { alert('Nama Romo tidak boleh kosong!'); return }
+    async function saveRomo() {
+    if (!selectedRuang || !romoInput.trim()) { 
+      alert('Nama Romo tidak boleh kosong!'); 
+      return 
+    }
+    
     setSavingRomo(true)
     try {
       const newRomo = romoInput.trim()
+
+      // 1. Update sumber kebenaran untuk sesi ini (rekonsiliasi_petugas_sesi)
       const { error: e1 } = await supabase
         .from('rekonsiliasi_petugas_sesi')
         .update({ nama_romo: newRomo })
@@ -223,18 +229,24 @@ export function RuangDashboard() {
         .eq('id_ruang', selectedRuang.id_ruang)
       if (e1) throw e1
 
-      const { error: e2 } = await supabase
-        .from('rekonsiliasi_peserta')
-        .update({ romo_nama: newRomo })
-        .eq('id_sesi', selectedRuang.id_sesi)
-        .eq('id_ruang', selectedRuang.id_ruang)
-        .in('status', ['ALLOCATED', 'CALLED', 'SERVING', 'DEFERRED'])
+      // 2. ✅ AMAN: Panggil RPC Database untuk update peserta
+      // Database akan otomatis memfilter hanya peserta yang MASIH AKTIF
+      const { error: e2 } = await supabase.rpc('rpc_update_romo_nama', {
+        p_id_ruang: selectedRuang.id_ruang,
+        p_id_sesi: selectedRuang.id_sesi,
+        p_new_romo: newRomo
+      })
       if (e2) throw e2
 
+      // 3. Update state lokal agar UI langsung berubah tanpa refresh
       setSelectedRuang({ ...selectedRuang, nama_romo: newRomo })
-      setRuangList(prev => prev.map(r => r.id_ruang === selectedRuang.id_ruang ? { ...r, nama_romo: newRomo } : r))
-      alert('✅ Nama Romo berhasil diperbarui!')
+      setRuangList(prev => prev.map(r => 
+        r.id_ruang === selectedRuang.id_ruang ? { ...r, nama_romo: newRomo } : r
+      ))
+
+      alert('✅ Nama Romo berhasil diperbarui!\n\nHanya peserta yang sedang menunggu/dilayani yang ikut berubah.\nPeserta yang SUDAH selesai (COMPLETED) tetap tercatat dengan Romo sebelumnya.')
       setShowRomoModal(false)
+      
     } catch (err: any) {
       alert('Gagal: ' + (err.message || err))
     } finally {
