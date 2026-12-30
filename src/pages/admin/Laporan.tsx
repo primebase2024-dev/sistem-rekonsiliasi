@@ -69,7 +69,8 @@ export function Laporan() {
     perSesi: [] as { name: string; daftar: number; dilayani: number }[],
     perTanggal: [] as { name: string; count: number }[],
     perRomo: [] as { name: string; count: number }[],
-    perRuang: [] as { name: string; count: number }[]  // ✅ BARU: rekap per ruang
+    // ✅ Update: tambah field nomor untuk sorting
+    perRuang: [] as { name: string; count: number; nomor: number }[]
   })
 
   useEffect(() => { fetchPekanAndSesi() }, [])
@@ -135,63 +136,83 @@ export function Laporan() {
     setLoading(false)
   }
 
-  function calculateRekap(data: PesertaDetail[]) {
-    const totalDaftar = data.length
-    const totalDilayani = data.filter(isSelesai).length
-    const totalSedangDilayani = data.filter(isSedangDilayani).length
+function calculateRekap(data: PesertaDetail[]) {
+  const totalDaftar = data.length
+  const totalDilayani = data.filter(isSelesai).length
+  const totalSedangDilayani = data.filter(isSedangDilayani).length
 
-    // Rekap per Sesi
-    const sesiMap: any = {}
-    data.forEach(d => {
-      const sesiName = d.rekonsiliasi_sesi?.sesi || 'Unknown'
-      if (!sesiMap[sesiName]) sesiMap[sesiName] = { daftar: 0, dilayani: 0 }
-      sesiMap[sesiName].daftar++
-      if (isSelesai(d)) sesiMap[sesiName].dilayani++
-    })
+  // 1. Rekap per Sesi
+  const sesiMap: any = {}
+  data.forEach(d => {
+    const sesiName = d.rekonsiliasi_sesi?.sesi || 'Unknown'
+    if (!sesiMap[sesiName]) sesiMap[sesiName] = { daftar: 0, dilayani: 0 }
+    sesiMap[sesiName].daftar++
+    if (isSelesai(d)) sesiMap[sesiName].dilayani++
+  })
 
-    // Rekap per Tanggal (berdasarkan waktu_selesai)
-    const tanggalMap: any = {}
-    data.forEach(d => {
-      if (isSelesai(d) && d.waktu_selesai) {
-        const tgl = new Date(d.waktu_selesai).toLocaleDateString('id-ID', {
-          weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
-        })
-        tanggalMap[tgl] = (tanggalMap[tgl] || 0) + 1
+  // 2. Rekap per Tanggal
+  const tanggalMap: any = {}
+  data.forEach(d => {
+    if (isSelesai(d) && d.waktu_selesai) {
+      const tgl = new Date(d.waktu_selesai).toLocaleDateString('id-ID', {
+        weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
+      })
+      tanggalMap[tgl] = (tanggalMap[tgl] || 0) + 1
+    }
+  })
+
+  // 3. Rekap per Romo (dengan nama untuk sorting)
+  const romoMap: any = {}
+  data.forEach(d => {
+    if (isSelesai(d)) {
+      const romoName = 
+        (d.romo_nama && d.romo_nama.trim() !== '' && d.romo_nama !== '-') 
+          ? d.romo_nama 
+          : 'Tidak Diketahui'
+      romoMap[romoName] = (romoMap[romoName] || 0) + 1
+    }
+  })
+
+  // 4. ✅ PERBAIKAN: Rekap per Ruang (simpan nomor_ruang untuk sorting)
+  const ruangMap: any = {}
+  data.forEach(d => {
+    if (isSelesai(d)) {
+      const ruangName = d.rekonsiliasi_ruang?.nama_ruang || 'Tidak Diketahui'
+      const nomorRuang = d.rekonsiliasi_ruang?.nomor_ruang || 999
+      if (!ruangMap[ruangName]) {
+        ruangMap[ruangName] = { count: 0, nomor: nomorRuang }
       }
-    })
+      ruangMap[ruangName].count++
+    }
+  })
 
-    // ✅ PERBAIKAN: Rekap per Romo - gunakan snapshot romo_nama dari peserta
-    const romoMap: any = {}
-    data.forEach(d => {
-      if (isSelesai(d)) {
-        // Prioritas: romo_nama dari snapshot peserta (paling akurat)
-        const romoName = 
-          (d.romo_nama && d.romo_nama.trim() !== '' && d.romo_nama !== '-') 
-            ? d.romo_nama 
-            : 'Tidak Diketahui'
-        romoMap[romoName] = (romoMap[romoName] || 0) + 1
-      }
-    })
-
-    // ✅ BARU: Rekap per Ruang
-    const ruangMap: any = {}
-    data.forEach(d => {
-      if (isSelesai(d)) {
-        const ruangName = d.rekonsiliasi_ruang?.nama_ruang || 'Tidak Diketahui'
-        ruangMap[ruangName] = (ruangMap[ruangName] || 0) + 1
-      }
-    })
-
-    setRekap({
-      totalDaftar,
-      totalDilayani,
-      totalSedangDilayani,
-      perSesi: Object.entries(sesiMap).map(([key, val]) => ({ name: key, ...(val as any) })),
-      perTanggal: Object.entries(tanggalMap).map(([key, val]) => ({ name: key, count: val as number })),
-      perRomo: Object.entries(romoMap).map(([key, val]) => ({ name: key, count: val as number })),
-      perRuang: Object.entries(ruangMap).map(([key, val]) => ({ name: key, count: val as number }))
-    })
-  }
+  setRekap({
+    totalDaftar,
+    totalDilayani,
+    totalSedangDilayani,
+    perSesi: Object.entries(sesiMap).map(([key, val]) => ({ name: key, ...(val as any) })),
+    
+    // ✅ Urutkan per Tanggal (berdasarkan tanggal, terbaru di atas)
+    perTanggal: Object.entries(tanggalMap)
+      .map(([key, val]) => ({ name: key, count: val as number }))
+      .sort((a, b) => {
+        // Parse tanggal dari string "Senin, 15 Desember 2026"
+        const dateA = new Date(a.name)
+        const dateB = new Date(b.name)
+        return dateB.getTime() - dateA.getTime() // descending
+      }),
+    
+    // ✅ Urutkan per Romo (abjad A-Z)
+    perRomo: Object.entries(romoMap)
+      .map(([key, val]) => ({ name: key, count: val as number }))
+      .sort((a, b) => a.name.localeCompare(b.name, 'id-ID')),
+    
+    // ✅ Urutkan per Ruang (berdasarkan nomor_ruang ascending)
+    perRuang: Object.entries(ruangMap)
+      .map(([key, val]: [string, any]) => ({ name: key, count: val.count, nomor: val.nomor }))
+      .sort((a, b) => a.nomor - b.nomor)
+  })
+}
 
   // --- HELPER CSV ---
   const formatCSVCell = (value: any) => {
@@ -438,13 +459,21 @@ export function Laporan() {
                   <h3 className="text-lg font-semibold text-gray-900">🏠 Dilayani per Ruang</h3>
                 </div>
                 <table className="min-w-[300px] divide-y divide-gray-200">
+                  <thead className="bg-gray-50">
+                    <tr>
+                      <th className="px-6 py-2 text-left text-xs font-medium text-gray-500 uppercase">Ruang</th>
+                      <th className="px-6 py-2 text-right text-xs font-medium text-gray-500 uppercase">Jumlah</th>
+                    </tr>
+                  </thead>
                   <tbody className="bg-white divide-y divide-gray-200">
                     {rekap.perRuang.length === 0 ? (
-                      <tr><td className="px-6 py-4 text-center text-gray-500">Belum ada data Ruang</td></tr>
+                      <tr><td colSpan={2} className="px-6 py-4 text-center text-gray-500">Belum ada data Ruang</td></tr>
                     ) : (
                       rekap.perRuang.map((item, idx) => (
-                        <tr key={idx}>
-                          <td className="px-6 py-3 text-sm text-gray-700 whitespace-nowrap">{item.name}</td>
+                        <tr key={idx} className="hover:bg-gray-50">
+                          <td className="px-6 py-3 text-sm text-gray-700 whitespace-nowrap">
+                            <span className="font-bold text-gray-900">#{item.nomor}</span> {item.name}
+                          </td>
                           <td className="px-6 py-3 text-sm font-bold text-purple-600 text-right whitespace-nowrap">{item.count}</td>
                         </tr>
                       ))
@@ -457,55 +486,62 @@ export function Laporan() {
 
           {/* TABEL DETAIL PESERTA */}
           {dataPeserta.length > 0 && (
-            <div className="w-full overflow-x-auto pb-4">
+            <div className="w-full pb-4">
               <div className="bg-white rounded-xl shadow-sm border border-gray-200">
-                <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
+                <div className="px-6 py-4 border-b border-gray-200 bg-gray-50 flex justify-between items-center">
                   <h3 className="text-lg font-semibold text-gray-900">📋 Detail Peserta ({dataPeserta.length} orang)</h3>
+                  <p className="text-xs text-gray-500">← Geser horizontal untuk melihat semua kolom →</p>
                 </div>
-                <table className="min-w-[1200px] divide-y divide-gray-200">
-                  <thead className="bg-gray-50">
-                    <tr>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">No. Antrian</th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Sesi</th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ruang</th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Romo</th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Petugas</th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Waktu Daftar</th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Waktu Selesai</th>
-                      <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Durasi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="bg-white divide-y divide-gray-200">
-                    {dataPeserta.map((d) => (
-                      <tr key={d.id_peserta} className="hover:bg-gray-50">
-                        <td className="px-4 py-3 text-sm font-bold text-gray-900 whitespace-nowrap">
-                          {formatNomorAntrian(d)}
-                          {d.is_priority && <span className="ml-1 text-xs bg-yellow-100 text-yellow-800 px-1 rounded">⭐</span>}
-                        </td>
-                        <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">
-                          {d.rekonsiliasi_sesi?.sesi || '-'}
-                          <div className="text-xs text-gray-500">{d.rekonsiliasi_sesi?.hari}, {d.rekonsiliasi_sesi?.tanggal ? new Date(d.rekonsiliasi_sesi.tanggal).toLocaleDateString('id-ID') : ''}</div>
-                        </td>
-                        <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">{d.rekonsiliasi_ruang?.nama_ruang || '-'}</td>
-                        <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">{d.romo_nama || '-'}</td>
-                        <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">{d.petugas_nama || '-'}</td>
-                        <td className="px-4 py-3 text-sm whitespace-nowrap">
-                          <span className={`px-2 py-1 text-xs font-semibold rounded-full ${
-                            isSelesai(d) ? 'bg-green-100 text-green-800' :
-                            isSedangDilayani(d) ? 'bg-blue-100 text-blue-800' :
-                            d.status === 'WAITING' ? 'bg-gray-100 text-gray-800' :
-                            d.status === 'DEFERRED' ? 'bg-yellow-100 text-yellow-800' :
-                            'bg-gray-100 text-gray-800'
-                          }`}>{d.status}</span>
-                        </td>
-                        <td className="px-4 py-3 text-sm text-gray-500 whitespace-nowrap">{formatTime(d.waktu_daftar)}</td>
-                        <td className="px-4 py-3 text-sm text-gray-500 whitespace-nowrap">{formatTime(d.waktu_selesai)}</td>
-                        <td className="px-4 py-3 text-sm text-gray-700 font-medium whitespace-nowrap">{calculateDuration(d.waktu_masuk, d.waktu_selesai)}</td>
+                
+                {/* ✅ PERBAIKAN: Container dengan scroll horizontal */}
+                <div className="overflow-x-auto max-w-full">
+                  <table className="min-w-[1400px] divide-y divide-gray-200">
+                    <thead className="bg-gray-50 sticky top-0">
+                      <tr>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">No. Antrian</th>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Sesi</th>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ruang</th>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Romo</th>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Petugas</th>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Waktu Daftar</th>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Waktu Selesai</th>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Durasi</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
+                    </thead>
+                    <tbody className="bg-white divide-y divide-gray-200">
+                      {dataPeserta.map((d) => (
+                        <tr key={d.id_peserta} className="hover:bg-gray-50">
+                          <td className="px-4 py-3 text-sm font-bold text-gray-900 whitespace-nowrap">
+                            {formatNomorAntrian(d)}
+                            {d.is_priority && <span className="ml-1 text-xs bg-yellow-100 text-yellow-800 px-1 rounded">⭐</span>}
+                          </td>
+                          <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">
+                            {d.rekonsiliasi_sesi?.sesi || '-'}
+                            <div className="text-xs text-gray-500">
+                              {d.rekonsiliasi_sesi?.hari}, {d.rekonsiliasi_sesi?.tanggal ? new Date(d.rekonsiliasi_sesi.tanggal).toLocaleDateString('id-ID') : ''}
+                            </div>
+                          </td>
+                          <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">{d.rekonsiliasi_ruang?.nama_ruang || '-'}</td>
+                          <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">{d.romo_nama || '-'}</td>
+                          <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">{d.petugas_nama || '-'}</td>
+                          <td className="px-4 py-3 text-sm whitespace-nowrap">
+                            <span className={`px-2 py-1 text-xs font-semibold rounded-full ${
+                              isSelesai(d) ? 'bg-green-100 text-green-800' :
+                              isSedangDilayani(d) ? 'bg-blue-100 text-blue-800' :
+                              d.status === 'WAITING' ? 'bg-gray-100 text-gray-800' :
+                              d.status === 'DEFERRED' ? 'bg-yellow-100 text-yellow-800' :
+                              'bg-gray-100 text-gray-800'
+                            }`}>{d.status}</span>
+                          </td>
+                          <td className="px-4 py-3 text-sm text-gray-500 whitespace-nowrap">{formatTime(d.waktu_daftar)}</td>
+                          <td className="px-4 py-3 text-sm text-gray-500 whitespace-nowrap">{formatTime(d.waktu_selesai)}</td>
+                          <td className="px-4 py-3 text-sm text-gray-700 font-medium whitespace-nowrap">{calculateDuration(d.waktu_masuk, d.waktu_selesai)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           )}
