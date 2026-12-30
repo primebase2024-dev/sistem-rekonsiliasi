@@ -340,8 +340,7 @@ export function RuangDashboard() {
         p_is_priority_room: isPriorityRoom,
         p_kapasitas_tunggu: selectedRuang.kapasitas_tunggu || 5,
         p_ids_to_allocate: idsToAllocate,
-        p_romo_nama: selectedRuang.nama_romo,        // ✅ BARU
-        p_petugas_nama: selectedRuang.nama_petugas   // ✅ BARU
+
       })  
 
       if (rpcError) throw rpcError
