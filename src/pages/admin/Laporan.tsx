@@ -118,7 +118,7 @@ const [queryError, setQueryError] = useState<string>('')   // ✅ BARU
         nomor_antrian, status, waktu_daftar, waktu_waiting, waktu_allocated,
         waktu_called, waktu_masuk, waktu_deferred, waktu_selesai, deferred_ready, keterangan,
         prefix, is_priority, romo_nama, petugas_nama, id_petugas_sesi,
-        rekonsiliasi_sesi (sesi, hari, tanggal, rekonsiliasi_pekan (nama_pekan, kode_pekan)),
+        rekonsiliasi_sesi!rekonsiliasi_peserta_id_sesi_fkey (sesi, hari, tanggal, rekonsiliasi_pekan (nama_pekan, kode_pekan)),
         rekonsiliasi_ruang (nomor_ruang, nama_ruang)
       `)
       .eq('tenant_id', profile?.tenant_id)
