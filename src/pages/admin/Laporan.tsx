@@ -69,7 +69,7 @@ export function Laporan() {
 
   const [dataPeserta, setDataPeserta] = useState<PesertaDetail[]>([])
   const [loading, setLoading] = useState(false)
-
+const [queryError, setQueryError] = useState<string>('')   // ✅ BARU
   const [rekap, setRekap] = useState({
     totalDaftar: 0,
     totalTransfer: 0,
@@ -107,6 +107,7 @@ export function Laporan() {
 
   async function fetchAndCalculate() {
     setLoading(true)
+    setQueryError('')
     let query = supabase
       .from('rekonsiliasi_peserta')
       .select(`
@@ -140,11 +141,27 @@ export function Laporan() {
 
     const { data, error } = await query.order('waktu_daftar', { ascending: true })
 
-    if (data && !error) {
-      const typedData = data as unknown as PesertaDetail[]
-      setDataPeserta(typedData)
-      calculateRekap(typedData)
+    if (error) {
+      // ✅ PERBAIKAN: tampilkan error, JANGAN diam-diam 0
+      console.error('❌ Laporan query error:', error)
+      setQueryError(
+        error.code === '42703'
+          ? 'Kolom "id_sesi_asal" belum ada di database. Jalankan SQL ALTER TABLE di Supabase SQL Editor terlebih dahulu.'
+          : `Query gagal: ${error.message}`
+      )
+      setDataPeserta([])
+      setRekap({
+        totalDaftar: 0, totalTransfer: 0, totalSemua: 0, totalWaiting: 0,
+        totalDilayani: 0, totalSedangDilayani: 0,
+        perSesi: [], perTanggal: [], perRomo: [], perRuang: []
+      })
+      setLoading(false)
+      return
     }
+    setQueryError('')
+    const typedData = data as unknown as PesertaDetail[]
+    setDataPeserta(typedData)
+    calculateRekap(typedData)
     setLoading(false)
   }
 
@@ -343,6 +360,11 @@ export function Laporan() {
         <>
           {/* KARTU RINGKASAN */}
           <div className="space-y-4">
+            {queryError && (
+              <div className="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 rounded-lg text-sm font-medium">
+                ⚠️ {queryError}
+              </div>
+            )}
             <div className="bg-blue-50 border-l-4 border-blue-500 p-4 text-sm text-blue-700">
               <strong>ℹ️ Info:</strong> "Mendaftar Asli" = peserta yang lahir di sesi ini
               (<code>id_sesi_asal = id_sesi</code>). Peserta hasil transfer dari sesi lain
