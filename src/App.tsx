@@ -22,6 +22,7 @@ import { SesiList } from './pages/admin/SesiList'
 import { RuangList } from './pages/admin/RuangList'
 import { PetugasSesiList } from './pages/admin/PetugasSesiList'
 import { BypassPeserta } from './pages/admin/BypassPeserta'
+import { LaporanProduktivitas } from './pages/admin/LaporanProduktivitas'
 
 // Petugas Pages
 import { PintuDashboard } from './pages/pintu/PintuDashboard'
@@ -69,9 +70,10 @@ function App() {
           </div>
         } />
         <Route path="paroki" element={<TenantList />} /> 
-    <Route path="petugas-sesi" element={<PetugasSesiList />} />
-		<Route path="laporan" element={<Laporan />} />
-		<Route path="backup" element={<BackupData />} />
+        <Route path="petugas-sesi" element={<PetugasSesiList />} />
+        <Route path="laporan" element={<Laporan />} />
+        <Route path="/admin/laporan-produktivitas" element={<LaporanProduktivitas />} />
+        <Route path="backup" element={<BackupData />} />
         <Route path="pekan" element={<PekanList />} />
         <Route path="sesi" element={<SesiList />} />
         <Route path="ruang" element={<RuangList />} />

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { supabase } from '../../lib/supabase'
 import { useAuth } from '../../contexts/AuthContext'
+import { useNavigate } from 'react-router-dom'
 
 // --- DEFINISI TIPE DATA ---
 interface Pekan { id_pekan: string; nama_pekan: string; kode_pekan?: string }
@@ -75,7 +76,7 @@ const isSelesai = (d: PesertaDetail) =>
 
 const isSedangDilayani = (d: PesertaDetail) =>
   !!d.waktu_masuk && !isSelesai(d)
-
+const navigate = useNavigate()
 function formatNomorAntrian(d: PesertaDetail): string {
   const prefix = d.is_priority ? 'P' : (d.prefix || 'A')
   const nomor = String(d.nomor_antrian ?? 0).padStart(3, '0')
@@ -293,9 +294,12 @@ export function Laporan() {
   return (
     <div className="space-y-6">
       <div className="flex justify-between items-center">
-        <h2 className="text-2xl font-bold text-gray-900">Dashboard Laporan & Analisis</h2>
+        <h2 className="text-2xl font-bold text-gray-900">Laporan & Analisis</h2>
+        <button onClick={() => navigate('/admin/laporan-produktivitas')} className="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-lg font-medium">
+          📊 Laporan Produktivitas
+        </button>
         <button onClick={exportToCSV} className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded-lg font-medium transition flex items-center gap-2">
-          📥 Export Detail Lengkap (CSV)
+          📥 Export Detail (CSV)
         </button>
       </div>
 
