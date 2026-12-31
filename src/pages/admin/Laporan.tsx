@@ -108,6 +108,9 @@ const [queryError, setQueryError] = useState<string>('')   // ✅ BARU
   async function fetchAndCalculate() {
     setLoading(true)
     setQueryError('')
+    
+    console.log('🔍 [DEBUG] Filter:', { selectedPekanId, selectedSesiId, tenantId: profile?.tenant_id })
+    
     let query = supabase
       .from('rekonsiliasi_peserta')
       .select(`
@@ -121,13 +124,17 @@ const [queryError, setQueryError] = useState<string>('')   // ✅ BARU
       .eq('tenant_id', profile?.tenant_id)
 
     if (selectedSesiId) {
+      console.log('🔍 [DEBUG] Filter by sesi:', selectedSesiId)
       query = query.eq('id_sesi', selectedSesiId)
     } else if (selectedPekanId) {
       const sesiDiPekan = sesiList
         .filter(s => s.id_pekan === selectedPekanId)
         .map(s => s.id_sesi)
-      if (sesiDiPekan.length > 0) query = query.in('id_sesi', sesiDiPekan)
-      else {
+      console.log('🔍 [DEBUG] Filter by pekan, sesi IDs:', sesiDiPekan)
+      if (sesiDiPekan.length > 0) {
+        query = query.in('id_sesi', sesiDiPekan)
+      } else {
+        console.log('⚠️ [DEBUG] Tidak ada sesi di pekan ini')
         setDataPeserta([])
         setRekap({
           totalDaftar: 0, totalTransfer: 0, totalSemua: 0, totalWaiting: 0,
@@ -137,18 +144,8 @@ const [queryError, setQueryError] = useState<string>('')   // ✅ BARU
         setLoading(false)
         return
       }
-    }
-
-    const { data, error } = await query.order('waktu_daftar', { ascending: true })
-
-    if (error) {
-      // ✅ PERBAIKAN: tampilkan error, JANGAN diam-diam 0
-      console.error('❌ Laporan query error:', error)
-      setQueryError(
-        error.code === '42703'
-          ? 'Kolom "id_sesi_asal" belum ada di database. Jalankan SQL ALTER TABLE di Supabase SQL Editor terlebih dahulu.'
-          : `Query gagal: ${error.message}`
-      )
+    } else {
+      console.log('⚠️ [DEBUG] Tidak ada filter yang dipilih')
       setDataPeserta([])
       setRekap({
         totalDaftar: 0, totalTransfer: 0, totalSemua: 0, totalWaiting: 0,
@@ -158,8 +155,27 @@ const [queryError, setQueryError] = useState<string>('')   // ✅ BARU
       setLoading(false)
       return
     }
+
+    const { data, error } = await query.order('waktu_daftar', { ascending: true })
+
+    console.log('🔍 [DEBUG] Query result:', { dataCount: data?.length, error })
+
+    if (error) {
+      console.error('❌ [DEBUG] Query error:', error)
+      setQueryError(`Query gagal: ${error.message}`)
+      setDataPeserta([])
+      setRekap({
+        totalDaftar: 0, totalTransfer: 0, totalSemua: 0, totalWaiting: 0,
+        totalDilayani: 0, totalSedangDilayani: 0,
+        perSesi: [], perTanggal: [], perRomo: [], perRuang: []
+      })
+      setLoading(false)
+      return
+    }
+
     setQueryError('')
     const typedData = data as unknown as PesertaDetail[]
+    console.log('🔍 [DEBUG] Data sample:', typedData[0])
     setDataPeserta(typedData)
     calculateRekap(typedData)
     setLoading(false)
