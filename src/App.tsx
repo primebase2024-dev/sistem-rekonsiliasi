@@ -72,7 +72,7 @@ function App() {
         <Route path="paroki" element={<TenantList />} /> 
         <Route path="petugas-sesi" element={<PetugasSesiList />} />
         <Route path="laporan" element={<Laporan />} />
-        <Route path="/admin/laporan-produktivitas" element={<LaporanProduktivitas />} />
+        <Route path="laporan-produktivitas" element={<LaporanProduktivitas />} />
         <Route path="backup" element={<BackupData />} />
         <Route path="pekan" element={<PekanList />} />
         <Route path="sesi" element={<SesiList />} />
