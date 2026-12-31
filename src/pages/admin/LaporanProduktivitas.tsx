@@ -171,6 +171,12 @@ export function LaporanProduktivitas() {
     setLoading(true)
     setError('')
     try {
+      console.log('🔍 Fetching data with:', { 
+        tenantId: profile?.tenant_id, 
+        mulai: tanggalMulai, 
+        selesai: tanggalSelesai 
+      })
+
       const { data, error } = await supabase
         .from('v_laporan_peserta_detail')
         .select('*')
@@ -179,8 +185,10 @@ export function LaporanProduktivitas() {
         .lte('sesi_tanggal', tanggalSelesai)
         .order('waktu_daftar', { ascending: true })
         .limit(10000)
-
-      if (error) throw error
+      
+      console.log('🔍 Query result:', { dataCount: data?.length, error })
+      
+        if (error) throw error
       setDataRaw((data || []) as PesertaRaw[])
     } catch (err: any) {
       setError(err.message)

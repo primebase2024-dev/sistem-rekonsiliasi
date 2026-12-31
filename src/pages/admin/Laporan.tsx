@@ -76,7 +76,7 @@ const isSelesai = (d: PesertaDetail) =>
 
 const isSedangDilayani = (d: PesertaDetail) =>
   !!d.waktu_masuk && !isSelesai(d)
-const navigate = useNavigate()
+
 function formatNomorAntrian(d: PesertaDetail): string {
   const prefix = d.is_priority ? 'P' : (d.prefix || 'A')
   const nomor = String(d.nomor_antrian ?? 0).padStart(3, '0')
@@ -85,6 +85,7 @@ function formatNomorAntrian(d: PesertaDetail): string {
 
 export function Laporan() {
   const { profile } = useAuth()
+  const navigate = useNavigate() 
   const [pekanList, setPekanList] = useState<Pekan[]>([])
   const [sesiList, setSesiList] = useState<Sesi[]>([])
   const [selectedPekanId, setSelectedPekanId] = useState('')
