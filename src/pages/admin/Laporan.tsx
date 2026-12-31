@@ -158,7 +158,7 @@ export function Laporan() {
 
       // 3. Query Rekap per Romo Detail (Hanya jika filter "Semua Sesi")
       let rekapRomoDetailData: RekapRomoDetail[] = []
-      if (!selectedPekanId && !selectedSesiId) {
+      if (!selectedSesiId) {
         const { data, error } = await supabase
           .from('v_rekap_per_romo_detail')
           .select('*')
@@ -422,7 +422,7 @@ export function Laporan() {
                 <div className="px-6 py-4 border-b border-gray-200 bg-gray-50"><h3 className="text-lg font-semibold text-gray-900">✝️ Dilayani per Romo</h3></div>
                 
                 {/* TAMPILAN DETAIL JIKA "SEMUA SESI" */}
-                {!selectedPekanId && !selectedSesiId ? (
+                {!selectedSesiId ? (
                   <table className="min-w-[600px] divide-y divide-gray-200">
                     <thead className="bg-gray-50">
                       <tr>
