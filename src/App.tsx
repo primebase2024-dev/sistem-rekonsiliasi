@@ -1,6 +1,7 @@
 import { Routes, Route, Navigate } from 'react-router-dom'
 import { useAuth } from './contexts/AuthContext'
 import { ProtectedRoute } from './ProtectedRoute'
+
 // Administrator
 import { TenantList } from './pages/admin/TenantList'
 import { Laporan } from './pages/admin/Laporan'
@@ -41,7 +42,7 @@ function App() {
 
   return (
     <Routes>
-      {/* 1. Home Page (PALING ATAS) */}
+      {/* 1. Home Page */}
       <Route path="/" element={<Home />} />
 
       {/* 2. Public Routes */}
@@ -52,7 +53,6 @@ function App() {
 
       {/* 3. Display (Bisa diakses tanpa login untuk TV) */}
       <Route path="/display" element={<Display />} />
-      {/* Register User */}
       <Route path="/register" element={<Register />} />
 
       {/* 4. Protected Admin Routes (Nested) */}
@@ -72,12 +72,15 @@ function App() {
         <Route path="paroki" element={<TenantList />} /> 
         <Route path="petugas-sesi" element={<PetugasSesiList />} />
         <Route path="laporan" element={<Laporan />} />
+        
+        {/* ✅ PERBAIKAN: path relative, bukan absolut */}
         <Route path="laporan-produktivitas" element={<LaporanProduktivitas />} />
+        
         <Route path="backup" element={<BackupData />} />
         <Route path="pekan" element={<PekanList />} />
         <Route path="sesi" element={<SesiList />} />
         <Route path="ruang" element={<RuangList />} />
-		    <Route path="user" element={<UserManagement />} />
+        <Route path="user" element={<UserManagement />} />
         <Route path="bypass" element={<BypassPeserta />} />
       </Route>
 
@@ -90,7 +93,7 @@ function App() {
           </ProtectedRoute>
         }
       />
-	  
+      
       <Route
         path="/ruang"
         element={
