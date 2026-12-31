@@ -8,8 +8,8 @@ interface Sesi { id_sesi: string; sesi: string; hari: string; tanggal: string; i
 
 interface PesertaDetail {
   id_peserta: string
-  id_sesi: string              // ✅ sesi tempat peserta SEKARANG
-  id_sesi_asal: string | null  // ✅ sesi tempat peserta LAHIR (jejak asal)
+  id_sesi: string              // sesi tempat peserta SEKARANG
+  id_sesi_asal: string | null  // sesi tempat peserta LAHIR (jejak asal)
   nomor_antrian: number
   status: string
   waktu_daftar: string
@@ -47,13 +47,12 @@ const isSelesai = (d: PesertaDetail) =>
 const isSedangDilayani = (d: PesertaDetail) =>
   !!d.waktu_masuk && !isSelesai(d)
 
-// ✅ SATU-SATUNYA LOGIKA ASLI: sesi lahir == sesi sekarang
+// ✅ LOGIKA ASLI: sesi lahir == sesi sekarang
 const isDaftarAsli = (d: PesertaDetail) => {
-  if (!d.id_sesi_asal) return true // fallback data tanpa jejak
+  if (!d.id_sesi_asal) return true
   return d.id_sesi_asal === d.id_sesi
 }
 
-// --- HELPER FORMAT NOMOR ANTRIAN DENGAN PREFIX ---
 function formatNomorAntrian(d: PesertaDetail): string {
   const prefix = d.is_priority ? 'P' : (d.prefix || 'A')
   const nomor = String(d.nomor_antrian ?? 0).padStart(3, '0')
@@ -69,24 +68,43 @@ export function Laporan() {
 
   const [dataPeserta, setDataPeserta] = useState<PesertaDetail[]>([])
   const [loading, setLoading] = useState(false)
-const [queryError, setQueryError] = useState<string>('')   // ✅ BARU
+  const [queryError, setQueryError] = useState<string>('')
+
   const [rekap, setRekap] = useState({
-    totalDaftar: 0,
-    totalTransfer: 0,
-    totalSemua: 0,
+    totalLahir: 0,
+    totalMasuk: 0,
+    totalKeluar: 0,
+    totalSekarang: 0,
     totalWaiting: 0,
-    totalDilayani: 0,
     totalSedangDilayani: 0,
-    perSesi: [] as { name: string; daftar: number; transfer: number; dilayani: number }[],
+    totalDilayani: 0,
+    perSesi: [] as {
+      name: string
+      lahir: number
+      masuk: number
+      keluar: number
+      sekarang: number
+      dilayani: number
+    }[],
     perTanggal: [] as { name: string; count: number }[],
     perRomo: [] as { name: string; count: number }[],
     perRuang: [] as { name: string; count: number; nomor: number }[]
   })
 
+  // ✅ Helper: nama sesi dari id (untuk badge "TRANSFER dari ...")
+  const getSesiName = (sesiId: string | null | undefined): string => {
+    if (!sesiId) return 'Sesi lama (tidak diketahui)'
+    const s = sesiList.find(x => x.id_sesi === sesiId)
+    return s?.sesi || 'Sesi lama (tidak diketahui)'
+  }
+
   useEffect(() => { fetchPekanAndSesi() }, [])
+
+  // ✅ PERBAIKAN: fetch selalu jalan setelah sesiList siap,
+  //    termasuk saat "Semua Pekan" (tanpa filter) → semua sesi ikut dihitung
   useEffect(() => {
-    if (selectedPekanId || selectedSesiId) fetchAndCalculate()
-  }, [selectedPekanId, selectedSesiId])
+    if (sesiList.length > 0) fetchAndCalculate()
+  }, [selectedPekanId, selectedSesiId, sesiList])
 
   async function fetchPekanAndSesi() {
     const { data: pekanData } = await supabase
@@ -108,10 +126,12 @@ const [queryError, setQueryError] = useState<string>('')   // ✅ BARU
   async function fetchAndCalculate() {
     setLoading(true)
     setQueryError('')
-    
-    console.log('🔍 [DEBUG] Filter:', { selectedPekanId, selectedSesiId, tenantId: profile?.tenant_id })
-    
-    let query = supabase
+
+    // ✅ PERBAIKAN: ambil SEMUA peserta tenant (filter sesi dilakukan di JS).
+    //    Ini memperbaiki bug "Asli = 0" karena peserta yang lahir di sesi X
+    //    tapi sudah pindah ke sesi Y tetap ikut terambil & terhitung lahir di X.
+    //    .limit() dinaikkan agar tidak terpotong 1000 baris default.
+    const { data, error } = await supabase
       .from('rekonsiliasi_peserta')
       .select(`
         id_peserta, id_sesi, id_sesi_asal,
@@ -122,125 +142,110 @@ const [queryError, setQueryError] = useState<string>('')   // ✅ BARU
         rekonsiliasi_ruang (nomor_ruang, nama_ruang)
       `)
       .eq('tenant_id', profile?.tenant_id)
-
-    if (selectedSesiId) {
-      console.log('🔍 [DEBUG] Filter by sesi:', selectedSesiId)
-      query = query.eq('id_sesi', selectedSesiId)
-    } else if (selectedPekanId) {
-      const sesiDiPekan = sesiList
-        .filter(s => s.id_pekan === selectedPekanId)
-        .map(s => s.id_sesi)
-      console.log('🔍 [DEBUG] Filter by pekan, sesi IDs:', sesiDiPekan)
-      if (sesiDiPekan.length > 0) {
-        query = query.in('id_sesi', sesiDiPekan)
-      } else {
-        console.log('⚠️ [DEBUG] Tidak ada sesi di pekan ini')
-        setDataPeserta([])
-        setRekap({
-          totalDaftar: 0, totalTransfer: 0, totalSemua: 0, totalWaiting: 0,
-          totalDilayani: 0, totalSedangDilayani: 0,
-          perSesi: [], perTanggal: [], perRomo: [], perRuang: []
-        })
-        setLoading(false)
-        return
-      }
-    } else {
-      console.log('⚠️ [DEBUG] Tidak ada filter yang dipilih')
-      setDataPeserta([])
-      setRekap({
-        totalDaftar: 0, totalTransfer: 0, totalSemua: 0, totalWaiting: 0,
-        totalDilayani: 0, totalSedangDilayani: 0,
-        perSesi: [], perTanggal: [], perRomo: [], perRuang: []
-      })
-      setLoading(false)
-      return
-    }
-
-    const { data, error } = await query.order('waktu_daftar', { ascending: true })
-
-    console.log('🔍 [DEBUG] Query result:', { dataCount: data?.length, error })
+      .order('waktu_daftar', { ascending: true })
+      .limit(10000)
 
     if (error) {
-      console.error('❌ [DEBUG] Query error:', error)
+      console.error('❌ Laporan query error:', error)
       setQueryError(`Query gagal: ${error.message}`)
       setDataPeserta([])
-      setRekap({
-        totalDaftar: 0, totalTransfer: 0, totalSemua: 0, totalWaiting: 0,
-        totalDilayani: 0, totalSedangDilayani: 0,
-        perSesi: [], perTanggal: [], perRomo: [], perRuang: []
-      })
       setLoading(false)
       return
     }
 
-    setQueryError('')
-    const typedData = data as unknown as PesertaDetail[]
-    console.log('🔍 [DEBUG] Data sample:', typedData[0])
+    const typedData = (data || []) as unknown as PesertaDetail[]
     setDataPeserta(typedData)
     calculateRekap(typedData)
     setLoading(false)
   }
 
   function calculateRekap(data: PesertaDetail[]) {
-    const pesertaAsli = data.filter(isDaftarAsli)
-    const pesertaTransfer = data.filter(d => !isDaftarAsli(d))
+    // ✅ Tentukan sesi target: sesi spesifik > pekan > semua sesi
+    const sesiTarget: string[] = selectedSesiId
+      ? [selectedSesiId]
+      : selectedPekanId
+        ? sesiList.filter(s => s.id_pekan === selectedPekanId).map(s => s.id_sesi)
+        : sesiList.map(s => s.id_sesi)
 
-    const totalDaftar = pesertaAsli.length
-    const totalTransfer = pesertaTransfer.length
-    const totalSemua = data.length
+    const targetSet = new Set(sesiTarget)
 
-    // ✅ PERBAIKAN: status dihitung dari SEMUA peserta (asli + transfer),
-    //    karena yang mengantri/dilayani di sesi ini ya semua yang ada di sini.
-    const totalWaiting = data.filter(d => normStatus(d.status) === 'WAITING').length
-    const totalDilayani = data.filter(isSelesai).length
-    const totalSedangDilayani = data.filter(isSedangDilayani).length
+    // Peserta yang SEKARANG berada di sesi target
+    const pesertaSekarang = data.filter(d => targetSet.has(d.id_sesi))
+    // Peserta yang LAHIR di sesi target (termasuk yang sudah pindah keluar)
+    const pesertaLahir = data.filter(d => d.id_sesi_asal && targetSet.has(d.id_sesi_asal))
+    // Masuk: sekarang di target, tapi lahir di luar target
+    const pesertaMasuk = pesertaSekarang.filter(d => d.id_sesi_asal !== d.id_sesi)
+    // Keluar: lahir di target, tapi sekarang TIDAK di target
+    const pesertaKeluar = pesertaLahir.filter(d => d.id_sesi !== d.id_sesi_asal && !targetSet.has(d.id_sesi))
 
-    // Rekap per Sesi
-    const sesiMap: any = {}
-    data.forEach(d => {
-      const sesiName = d.rekonsiliasi_sesi?.sesi || 'Unknown'
-      if (!sesiMap[sesiName]) sesiMap[sesiName] = { daftar: 0, transfer: 0, dilayani: 0 }
-      if (isDaftarAsli(d)) sesiMap[sesiName].daftar++
-      else sesiMap[sesiName].transfer++
-      if (isSelesai(d)) sesiMap[sesiName].dilayani++
+    // ---- Rekap per Sesi (inisialisasi dari daftar sesi, BUKAN dari peserta) ----
+    const sesiMap: Record<string, { lahir: number; masuk: number; keluar: number; sekarang: number; dilayani: number }> = {}
+    sesiTarget.forEach(sesiId => {
+      const info = sesiList.find(s => s.id_sesi === sesiId)
+      const name = info?.sesi || 'Unknown'
+      sesiMap[name] = { lahir: 0, masuk: 0, keluar: 0, sekarang: 0, dilayani: 0 }
     })
 
-    // Rekap per Tanggal
+    data.forEach(d => {
+      const namaSekarang = sesiList.find(s => s.id_sesi === d.id_sesi)?.sesi
+      const namaAsal = d.id_sesi_asal ? sesiList.find(s => s.id_sesi === d.id_sesi_asal)?.sesi : null
+
+      // Sekarang di sesi target → masuk ke bucket "sekarang" sesi itu
+      if (namaSekarang && sesiMap[namaSekarang]) {
+        sesiMap[namaSekarang].sekarang++
+        if (isSelesai(d)) sesiMap[namaSekarang].dilayani++
+        if (d.id_sesi_asal !== d.id_sesi) sesiMap[namaSekarang].masuk++
+      }
+      // Lahir di sesi target → bucket "lahir"
+      if (namaAsal && sesiMap[namaAsal]) {
+        sesiMap[namaAsal].lahir++
+        if (d.id_sesi !== d.id_sesi_asal && !targetSet.has(d.id_sesi)) {
+          sesiMap[namaAsal].keluar++
+        }
+      }
+    })
+
+    // ---- Status dihitung dari peserta yang SEKARANG di sesi target ----
+    const totalWaiting = pesertaSekarang.filter(d => normStatus(d.status) === 'WAITING').length
+    const totalSedangDilayani = pesertaSekarang.filter(isSedangDilayani).length
+    const totalDilayani = pesertaSekarang.filter(isSelesai).length
+
+    // ---- Rekap per Tanggal (peserta selesai di sesi target) ----
     const tanggalMap: any = {}
-    data.forEach(d => {
-      if (isSelesai(d) && d.waktu_selesai) {
-        const tgl = new Date(d.waktu_selesai).toLocaleDateString('id-ID', {
-          weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
-        })
-        tanggalMap[tgl] = (tanggalMap[tgl] || 0) + 1
-      }
+    pesertaSekarang.filter(d => isSelesai(d) && d.waktu_selesai).forEach(d => {
+      const tgl = new Date(d.waktu_selesai).toLocaleDateString('id-ID', {
+        weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
+      })
+      tanggalMap[tgl] = (tanggalMap[tgl] || 0) + 1
     })
 
-    // Rekap per Romo (snapshot peserta, hanya COMPLETED)
+    // ---- Rekap per Romo ----
     const romoMap: any = {}
-    data.forEach(d => {
-      if (isSelesai(d)) {
-        const romoName = (d.romo_nama && d.romo_nama.trim() !== '' && d.romo_nama !== '-')
-          ? d.romo_nama : 'Tidak Diketahui'
-        romoMap[romoName] = (romoMap[romoName] || 0) + 1
-      }
+    pesertaSekarang.filter(isSelesai).forEach(d => {
+      const romoName = (d.romo_nama && d.romo_nama.trim() !== '' && d.romo_nama !== '-')
+        ? d.romo_nama : 'Tidak Diketahui'
+      romoMap[romoName] = (romoMap[romoName] || 0) + 1
     })
 
-    // Rekap per Ruang
+    // ---- Rekap per Ruang ----
     const ruangMap: any = {}
-    data.forEach(d => {
-      if (isSelesai(d)) {
-        const ruangName = d.rekonsiliasi_ruang?.nama_ruang || 'Tidak Diketahui'
-        const nomorRuang = d.rekonsiliasi_ruang?.nomor_ruang || 999
-        if (!ruangMap[ruangName]) ruangMap[ruangName] = { count: 0, nomor: nomorRuang }
-        ruangMap[ruangName].count++
-      }
+    pesertaSekarang.filter(isSelesai).forEach(d => {
+      const ruangName = d.rekonsiliasi_ruang?.nama_ruang || 'Tidak Diketahui'
+      const nomorRuang = d.rekonsiliasi_ruang?.nomor_ruang || 999
+      if (!ruangMap[ruangName]) ruangMap[ruangName] = { count: 0, nomor: nomorRuang }
+      ruangMap[ruangName].count++
     })
 
     setRekap({
-      totalDaftar, totalTransfer, totalSemua, totalWaiting, totalDilayani, totalSedangDilayani,
+      totalLahir: pesertaLahir.length,
+      totalMasuk: pesertaMasuk.length,
+      totalKeluar: pesertaKeluar.length,
+      totalSekarang: pesertaSekarang.length,
+      totalWaiting,
+      totalSedangDilayani,
+      totalDilayani,
       perSesi: Object.entries(sesiMap)
-        .map(([key, val]) => ({ name: key, ...(val as any) }))
+        .map(([name, v]) => ({ name, ...v }))
         .sort((a, b) => a.name.localeCompare(b.name, 'id-ID')),
       perTanggal: Object.entries(tanggalMap)
         .map(([key, val]) => ({ name: key, count: val as number }))
@@ -279,8 +284,8 @@ const [queryError, setQueryError] = useState<string>('')   // ✅ BARU
     const headers = [
       'Nama Pekan', 'Kode Pekan', 'Hari', 'Tanggal Sesi', 'Nama Sesi',
       'No. Antrian', 'Prefix', 'Priority', 'Nama Ruang', 'No. Ruang',
-      'Nama Romo', 'Nama Petugas',
-      'Asal', 'Status Terakhir', 'Keterangan', 'Deferred Ready',
+      'Nama Romo', 'Nama Petugas', 'Asal', 'Sesi Asal',
+      'Status Terakhir', 'Keterangan', 'Deferred Ready',
       'Waktu Daftar', 'Waktu Waiting', 'Waktu Allocated', 'Waktu Called',
       'Waktu Masuk', 'Waktu Deferred', 'Waktu Selesai', 'Durasi Pelayanan'
     ]
@@ -301,6 +306,7 @@ const [queryError, setQueryError] = useState<string>('')   // ✅ BARU
         formatCSVCell(d.romo_nama || '-'),
         formatCSVCell(d.petugas_nama || '-'),
         formatCSVCell(isDaftarAsli(d) ? 'ASLI' : 'TRANSFER'),
+        formatCSVCell(isDaftarAsli(d) ? '-' : getSesiName(d.id_sesi_asal)),
         formatCSVCell(d.status),
         formatCSVCell(d.keterangan || ''),
         formatCSVCell(d.deferred_ready ? 'Ya' : 'Tidak'),
@@ -337,6 +343,12 @@ const [queryError, setQueryError] = useState<string>('')   // ✅ BARU
           📥 Export Detail Lengkap (CSV)
         </button>
       </div>
+
+      {queryError && (
+        <div className="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 rounded-lg text-sm font-medium">
+          ⚠️ {queryError}
+        </div>
+      )}
 
       {/* FILTER */}
       <div className="bg-white p-4 rounded-xl shadow-sm border border-gray-200 grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -376,32 +388,36 @@ const [queryError, setQueryError] = useState<string>('')   // ✅ BARU
         <>
           {/* KARTU RINGKASAN */}
           <div className="space-y-4">
-            {queryError && (
-              <div className="bg-red-100 border-l-4 border-red-500 text-red-700 p-4 rounded-lg text-sm font-medium">
-                ⚠️ {queryError}
-              </div>
-            )}
             <div className="bg-blue-50 border-l-4 border-blue-500 p-4 text-sm text-blue-700">
-              <strong>ℹ️ Info:</strong> "Mendaftar Asli" = peserta yang lahir di sesi ini
-              (<code>id_sesi_asal = id_sesi</code>). Peserta hasil transfer dari sesi lain
-              dihitung terpisah sebagai "Ditransfer Masuk". Tidak lagi mengandalkan waktu.
+              <strong>ℹ️ Info:</strong>
+              <ul className="list-disc ml-5 mt-1 space-y-0.5">
+                <li><strong>Mendaftar Asli</strong> = peserta yang LAHIR di sesi ini (<code>id_sesi_asal</code> = sesi ini), termasuk yang sudah dipindah keluar.</li>
+                <li><strong>Ditransfer Masuk</strong> = peserta dari sesi lain yang sekarang berada di sesi ini.</li>
+                <li><strong>Ditransfer Keluar</strong> = peserta yang lahir di sesi ini tapi sudah dipindah ke sesi lain.</li>
+                <li><strong>Sekarang di Sesi Ini</strong> = Asli − Keluar + Masuk. Status antrian dihitung dari sini.</li>
+              </ul>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-6 gap-4">
               <div className="bg-gradient-to-br from-blue-500 to-blue-600 p-5 rounded-xl shadow-lg text-white">
                 <p className="text-blue-100 text-xs font-medium">Mendaftar Asli</p>
-                <p className="text-3xl font-bold mt-2">{rekap.totalDaftar}</p>
+                <p className="text-3xl font-bold mt-2">{rekap.totalLahir}</p>
                 <p className="text-[10px] text-blue-200 mt-1">Lahir di sesi ini</p>
               </div>
               <div className="bg-gradient-to-br from-orange-500 to-orange-600 p-5 rounded-xl shadow-lg text-white">
                 <p className="text-orange-100 text-xs font-medium">Ditransfer Masuk</p>
-                <p className="text-3xl font-bold mt-2">{rekap.totalTransfer}</p>
-                <p className="text-[10px] text-orange-200 mt-1">Pindahan dari sesi lain</p>
+                <p className="text-3xl font-bold mt-2">{rekap.totalMasuk}</p>
+                <p className="text-[10px] text-orange-200 mt-1">Pindahan ke sesi ini</p>
+              </div>
+              <div className="bg-gradient-to-br from-red-500 to-red-600 p-5 rounded-xl shadow-lg text-white">
+                <p className="text-red-100 text-xs font-medium">Ditransfer Keluar</p>
+                <p className="text-3xl font-bold mt-2">{rekap.totalKeluar}</p>
+                <p className="text-[10px] text-red-200 mt-1">Pindah ke sesi lain</p>
               </div>
               <div className="bg-gradient-to-br from-indigo-500 to-indigo-600 p-5 rounded-xl shadow-lg text-white">
-                <p className="text-indigo-100 text-xs font-medium">Total di Sesi Ini</p>
-                <p className="text-3xl font-bold mt-2">{rekap.totalSemua}</p>
-                <p className="text-[10px] text-indigo-200 mt-1">Asli + Transfer</p>
+                <p className="text-indigo-100 text-xs font-medium">Sekarang di Sesi Ini</p>
+                <p className="text-3xl font-bold mt-2">{rekap.totalSekarang}</p>
+                <p className="text-[10px] text-indigo-200 mt-1">Asli − Keluar + Masuk</p>
               </div>
               <div className="bg-gradient-to-br from-gray-500 to-gray-600 p-5 rounded-xl shadow-lg text-white">
                 <p className="text-gray-100 text-xs font-medium">Masih Mengantri</p>
@@ -415,11 +431,9 @@ const [queryError, setQueryError] = useState<string>('')   // ✅ BARU
               </div>
             </div>
 
-            <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3 text-sm text-yellow-800 flex justify-between items-center">
-              <span>
-                📊 <strong>Total peserta di sesi ini:</strong> {rekap.totalSemua} orang
-                ({rekap.totalDaftar} mendaftar asli + {rekap.totalTransfer} hasil transfer)
-              </span>
+            <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3 text-sm text-yellow-800">
+              📊 <strong>{rekap.totalSekarang} orang sekarang di sesi ini</strong> =
+              {rekap.totalLahir} lahir − {rekap.totalKeluar} keluar + {rekap.totalMasuk} masuk
             </div>
           </div>
 
@@ -429,36 +443,35 @@ const [queryError, setQueryError] = useState<string>('')   // ✅ BARU
               <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
                 <h3 className="text-lg font-semibold text-gray-900">Rekapitulasi per Sesi</h3>
               </div>
-              <table className="min-w-[700px] divide-y divide-gray-200">
+              <table className="min-w-[800px] divide-y divide-gray-200">
                 <thead className="bg-gray-50">
                   <tr>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nama Sesi</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Mendaftar Asli</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ditransfer Masuk</th>
-                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Total di Sesi</th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Lahir di Sesi Ini</th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Transfer Masuk</th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Transfer Keluar</th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Sekarang</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Dilayani</th>
                     <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Tingkat Pelayanan</th>
                   </tr>
                 </thead>
                 <tbody className="bg-white divide-y divide-gray-200">
                   {rekap.perSesi.length === 0 ? (
-                    <tr><td colSpan={6} className="px-6 py-4 text-center text-gray-500">Tidak ada data untuk filter ini</td></tr>
+                    <tr><td colSpan={7} className="px-6 py-4 text-center text-gray-500">Tidak ada data untuk filter ini</td></tr>
                   ) : (
-                    rekap.perSesi.map((item, idx) => {
-                      const total = item.daftar + item.transfer
-                      return (
-                        <tr key={idx}>
-                          <td className="px-6 py-4 text-sm font-medium text-gray-900">{item.name}</td>
-                          <td className="px-6 py-4 text-sm text-blue-600 font-bold">{item.daftar}</td>
-                          <td className="px-6 py-4 text-sm text-orange-600 font-medium">{item.transfer}</td>
-                          <td className="px-6 py-4 text-sm text-gray-700">{total}</td>
-                          <td className="px-6 py-4 text-sm text-green-600 font-bold">{item.dilayani}</td>
-                          <td className="px-6 py-4 text-sm text-gray-500">
-                            {total > 0 ? Math.round((item.dilayani / total) * 100) : 0}%
-                          </td>
-                        </tr>
-                      )
-                    })
+                    rekap.perSesi.map((item, idx) => (
+                      <tr key={idx}>
+                        <td className="px-6 py-4 text-sm font-medium text-gray-900">{item.name}</td>
+                        <td className="px-6 py-4 text-sm text-blue-600 font-bold">{item.lahir}</td>
+                        <td className="px-6 py-4 text-sm text-orange-600 font-medium">{item.masuk}</td>
+                        <td className="px-6 py-4 text-sm text-red-600 font-medium">{item.keluar}</td>
+                        <td className="px-6 py-4 text-sm text-gray-700">{item.sekarang}</td>
+                        <td className="px-6 py-4 text-sm text-green-600 font-bold">{item.dilayani}</td>
+                        <td className="px-6 py-4 text-sm text-gray-500">
+                          {item.sekarang > 0 ? Math.round((item.dilayani / item.sekarang) * 100) : 0}%
+                        </td>
+                      </tr>
+                    ))
                   )}
                 </tbody>
               </table>
@@ -555,7 +568,7 @@ const [queryError, setQueryError] = useState<string>('')   // ✅ BARU
                     <thead className="bg-gray-50 sticky top-0">
                       <tr>
                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">No. Antrian</th>
-                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Sesi</th>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Sesi Sekarang</th>
                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Asal</th>
                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ruang</th>
                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Romo</th>
@@ -579,12 +592,18 @@ const [queryError, setQueryError] = useState<string>('')   // ✅ BARU
                               {d.rekonsiliasi_sesi?.hari}, {d.rekonsiliasi_sesi?.tanggal ? new Date(d.rekonsiliasi_sesi.tanggal).toLocaleDateString('id-ID') : ''}
                             </div>
                           </td>
+                          {/* ✅ PERBAIKAN: badge Asal menampilkan nama sesi asal saat TRANSFER */}
                           <td className="px-4 py-3 text-sm whitespace-nowrap">
-                            <span className={`px-2 py-0.5 text-xs font-semibold rounded-full ${
-                              isDaftarAsli(d) ? 'bg-blue-100 text-blue-700' : 'bg-orange-100 text-orange-700'
-                            }`}>
-                              {isDaftarAsli(d) ? 'ASLI' : 'TRANSFER'}
-                            </span>
+                            {isDaftarAsli(d) ? (
+                              <span className="px-2 py-0.5 text-xs font-semibold rounded-full bg-blue-100 text-blue-700">ASLI</span>
+                            ) : (
+                              <span
+                                className="px-2 py-0.5 text-xs font-semibold rounded-full bg-orange-100 text-orange-700"
+                                title={`Berasal dari: ${getSesiName(d.id_sesi_asal)}`}
+                              >
+                                TRANSFER dari {getSesiName(d.id_sesi_asal)}
+                              </span>
+                            )}
                           </td>
                           <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">{d.rekonsiliasi_ruang?.nama_ruang || '-'}</td>
                           <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">{d.romo_nama || '-'}</td>
