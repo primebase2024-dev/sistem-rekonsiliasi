@@ -8,6 +8,8 @@ interface Sesi { id_sesi: string; sesi: string; hari: string; tanggal: string; i
 
 interface PesertaDetail {
   id_peserta: string
+  id_sesi: string              // ✅ sesi tempat peserta SEKARANG
+  id_sesi_asal: string | null  // ✅ sesi tempat peserta LAHIR (jejak asal)
   nomor_antrian: number
   status: string
   waktu_daftar: string
@@ -21,17 +23,14 @@ interface PesertaDetail {
   keterangan: string
   prefix: string
   is_priority: boolean
-  romo_nama?: string          // ✅ BARU: snapshot dari peserta
-  petugas_nama?: string       // ✅ BARU: snapshot dari peserta
-  id_petugas_sesi?: string    // ✅ BARU: FK ke petugas_sesi
-  opened_at?: string
-  is_transfer?: boolean
-  rekonsiliasi_sesi: { 
-    sesi: string; hari: string; tanggal: string; 
-    opened_at?: string;
-    rekonsiliasi_pekan: { nama_pekan: string; kode_pekan: string } | null 
+  romo_nama?: string
+  petugas_nama?: string
+  id_petugas_sesi?: string
+  rekonsiliasi_sesi: {
+    sesi: string; hari: string; tanggal: string;
+    rekonsiliasi_pekan: { nama_pekan: string; kode_pekan: string } | null
   } | null
-  rekonsiliasi_ruang: { 
+  rekonsiliasi_ruang: {
     nomor_ruang: number; nama_ruang: string
   } | null
 }
@@ -48,6 +47,12 @@ const isSelesai = (d: PesertaDetail) =>
 const isSedangDilayani = (d: PesertaDetail) =>
   !!d.waktu_masuk && !isSelesai(d)
 
+// ✅ SATU-SATUNYA LOGIKA ASLI: sesi lahir == sesi sekarang
+const isDaftarAsli = (d: PesertaDetail) => {
+  if (!d.id_sesi_asal) return true // fallback data tanpa jejak
+  return d.id_sesi_asal === d.id_sesi
+}
+
 // --- HELPER FORMAT NOMOR ANTRIAN DENGAN PREFIX ---
 function formatNomorAntrian(d: PesertaDetail): string {
   const prefix = d.is_priority ? 'P' : (d.prefix || 'A')
@@ -61,26 +66,26 @@ export function Laporan() {
   const [sesiList, setSesiList] = useState<Sesi[]>([])
   const [selectedPekanId, setSelectedPekanId] = useState('')
   const [selectedSesiId, setSelectedSesiId] = useState('')
-  
+
   const [dataPeserta, setDataPeserta] = useState<PesertaDetail[]>([])
   const [loading, setLoading] = useState(false)
 
   const [rekap, setRekap] = useState({
-  totalDaftar: 0,
-  totalTransfer: 0,        // ✅ BARU
-  totalSemua: 0,           // ✅ BARU
-  totalWaiting: 0,
-  totalDilayani: 0,
-  totalSedangDilayani: 0,
-  perSesi: [] as { name: string; daftar: number; transfer: number; dilayani: number }[], // ✅ tambah transfer
-  perTanggal: [] as { name: string; count: number }[],
-  perRomo: [] as { name: string; count: number }[],
-  perRuang: [] as { name: string; count: number; nomor: number }[]
-})
+    totalDaftar: 0,
+    totalTransfer: 0,
+    totalSemua: 0,
+    totalWaiting: 0,
+    totalDilayani: 0,
+    totalSedangDilayani: 0,
+    perSesi: [] as { name: string; daftar: number; transfer: number; dilayani: number }[],
+    perTanggal: [] as { name: string; count: number }[],
+    perRomo: [] as { name: string; count: number }[],
+    perRuang: [] as { name: string; count: number; nomor: number }[]
+  })
 
   useEffect(() => { fetchPekanAndSesi() }, [])
-  useEffect(() => { 
-    if (selectedPekanId || selectedSesiId) fetchAndCalculate() 
+  useEffect(() => {
+    if (selectedPekanId || selectedSesiId) fetchAndCalculate()
   }, [selectedPekanId, selectedSesiId])
 
   async function fetchPekanAndSesi() {
@@ -100,137 +105,121 @@ export function Laporan() {
     if (sesiData) setSesiList(sesiData)
   }
 
-async function fetchAndCalculate() {
-  setLoading(true)
-  let query = supabase
-    .from('rekonsiliasi_peserta')
-    .select(`
-      id_peserta, nomor_antrian, status, waktu_daftar, waktu_waiting, waktu_allocated, 
-      waktu_called, waktu_masuk, waktu_deferred, waktu_selesai, deferred_ready, keterangan, 
-      prefix, is_priority, romo_nama, petugas_nama, id_petugas_sesi,
-      is_transfer,
-      rekonsiliasi_sesi (sesi, hari, tanggal, opened_at, rekonsiliasi_pekan (nama_pekan, kode_pekan)),
-      rekonsiliasi_ruang (nomor_ruang, nama_ruang)
-    `)
-    .eq('tenant_id', profile?.tenant_id)
+  async function fetchAndCalculate() {
+    setLoading(true)
+    let query = supabase
+      .from('rekonsiliasi_peserta')
+      .select(`
+        id_peserta, id_sesi, id_sesi_asal,
+        nomor_antrian, status, waktu_daftar, waktu_waiting, waktu_allocated,
+        waktu_called, waktu_masuk, waktu_deferred, waktu_selesai, deferred_ready, keterangan,
+        prefix, is_priority, romo_nama, petugas_nama, id_petugas_sesi,
+        rekonsiliasi_sesi (sesi, hari, tanggal, rekonsiliasi_pekan (nama_pekan, kode_pekan)),
+        rekonsiliasi_ruang (nomor_ruang, nama_ruang)
+      `)
+      .eq('tenant_id', profile?.tenant_id)
 
-  if (selectedSesiId) {
-    query = query.eq('id_sesi', selectedSesiId)
-  } else if (selectedPekanId) {
-    const sesiDiPekan = sesiList
-      .filter(s => s.id_pekan === selectedPekanId)
-      .map(s => s.id_sesi)
-    if (sesiDiPekan.length > 0) query = query.in('id_sesi', sesiDiPekan)
-    else {
-      setDataPeserta([])
-      setRekap({
-        totalDaftar: 0, totalTransfer: 0, totalSemua: 0, totalWaiting: 0,
-        totalDilayani: 0, totalSedangDilayani: 0,
-        perSesi: [], perTanggal: [], perRomo: [], perRuang: []
-      })
-      setLoading(false)
-      return
+    if (selectedSesiId) {
+      query = query.eq('id_sesi', selectedSesiId)
+    } else if (selectedPekanId) {
+      const sesiDiPekan = sesiList
+        .filter(s => s.id_pekan === selectedPekanId)
+        .map(s => s.id_sesi)
+      if (sesiDiPekan.length > 0) query = query.in('id_sesi', sesiDiPekan)
+      else {
+        setDataPeserta([])
+        setRekap({
+          totalDaftar: 0, totalTransfer: 0, totalSemua: 0, totalWaiting: 0,
+          totalDilayani: 0, totalSedangDilayani: 0,
+          perSesi: [], perTanggal: [], perRomo: [], perRuang: []
+        })
+        setLoading(false)
+        return
+      }
     }
+
+    const { data, error } = await query.order('waktu_daftar', { ascending: true })
+
+    if (data && !error) {
+      const typedData = data as unknown as PesertaDetail[]
+      setDataPeserta(typedData)
+      calculateRekap(typedData)
+    }
+    setLoading(false)
   }
 
-  const { data, error } = await query.order('waktu_daftar', { ascending: true })
+  function calculateRekap(data: PesertaDetail[]) {
+    const pesertaAsli = data.filter(isDaftarAsli)
+    const pesertaTransfer = data.filter(d => !isDaftarAsli(d))
 
-  if (data && !error) {
-    const typedData = data as unknown as PesertaDetail[]
-    setDataPeserta(typedData)
-    calculateRekap(typedData)
+    const totalDaftar = pesertaAsli.length
+    const totalTransfer = pesertaTransfer.length
+    const totalSemua = data.length
+
+    // ✅ PERBAIKAN: status dihitung dari SEMUA peserta (asli + transfer),
+    //    karena yang mengantri/dilayani di sesi ini ya semua yang ada di sini.
+    const totalWaiting = data.filter(d => normStatus(d.status) === 'WAITING').length
+    const totalDilayani = data.filter(isSelesai).length
+    const totalSedangDilayani = data.filter(isSedangDilayani).length
+
+    // Rekap per Sesi
+    const sesiMap: any = {}
+    data.forEach(d => {
+      const sesiName = d.rekonsiliasi_sesi?.sesi || 'Unknown'
+      if (!sesiMap[sesiName]) sesiMap[sesiName] = { daftar: 0, transfer: 0, dilayani: 0 }
+      if (isDaftarAsli(d)) sesiMap[sesiName].daftar++
+      else sesiMap[sesiName].transfer++
+      if (isSelesai(d)) sesiMap[sesiName].dilayani++
+    })
+
+    // Rekap per Tanggal
+    const tanggalMap: any = {}
+    data.forEach(d => {
+      if (isSelesai(d) && d.waktu_selesai) {
+        const tgl = new Date(d.waktu_selesai).toLocaleDateString('id-ID', {
+          weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
+        })
+        tanggalMap[tgl] = (tanggalMap[tgl] || 0) + 1
+      }
+    })
+
+    // Rekap per Romo (snapshot peserta, hanya COMPLETED)
+    const romoMap: any = {}
+    data.forEach(d => {
+      if (isSelesai(d)) {
+        const romoName = (d.romo_nama && d.romo_nama.trim() !== '' && d.romo_nama !== '-')
+          ? d.romo_nama : 'Tidak Diketahui'
+        romoMap[romoName] = (romoMap[romoName] || 0) + 1
+      }
+    })
+
+    // Rekap per Ruang
+    const ruangMap: any = {}
+    data.forEach(d => {
+      if (isSelesai(d)) {
+        const ruangName = d.rekonsiliasi_ruang?.nama_ruang || 'Tidak Diketahui'
+        const nomorRuang = d.rekonsiliasi_ruang?.nomor_ruang || 999
+        if (!ruangMap[ruangName]) ruangMap[ruangName] = { count: 0, nomor: nomorRuang }
+        ruangMap[ruangName].count++
+      }
+    })
+
+    setRekap({
+      totalDaftar, totalTransfer, totalSemua, totalWaiting, totalDilayani, totalSedangDilayani,
+      perSesi: Object.entries(sesiMap)
+        .map(([key, val]) => ({ name: key, ...(val as any) }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'id-ID')),
+      perTanggal: Object.entries(tanggalMap)
+        .map(([key, val]) => ({ name: key, count: val as number }))
+        .sort((a, b) => new Date(b.name).getTime() - new Date(a.name).getTime()),
+      perRomo: Object.entries(romoMap)
+        .map(([key, val]) => ({ name: key, count: val as number }))
+        .sort((a, b) => a.name.localeCompare(b.name, 'id-ID')),
+      perRuang: Object.entries(ruangMap)
+        .map(([key, val]: [string, any]) => ({ name: key, count: val.count, nomor: val.nomor }))
+        .sort((a, b) => a.nomor - b.nomor)
+    })
   }
-  setLoading(false)
-}
-
-function calculateRekap(data: PesertaDetail[]) {
-  // ✅ PERBAIKAN: filter PER-PESERTA pakai opened_at sesi MILIK PESERTA ITU
-  const isDaftarAsli = (d: PesertaDetail) => {
-  // ✅ PRIORITAS: pakai flag is_transfer dari database (paling akurat)
-    if (d.is_transfer !== undefined && d.is_transfer !== null) {
-      return !d.is_transfer
-    }
-  
-    // Fallback untuk data lama: pakai logika waktu
-    const openedAt = d.rekonsiliasi_sesi?.opened_at
-    if (!openedAt) return true
-    return new Date(d.waktu_daftar) >= new Date(openedAt)
-  }
-
-  const pesertaAsli = data.filter(isDaftarAsli)
-  const pesertaTransfer = data.filter(d => !isDaftarAsli(d))
-
-  const totalDaftar = pesertaAsli.length
-  const totalTransfer = pesertaTransfer.length
-  const totalSemua = data.length
-
-  const totalWaiting = pesertaAsli.filter(d => normStatus(d.status) === 'WAITING').length
-  const totalDilayani = data.filter(isSelesai).length
-  const totalSedangDilayani = data.filter(isSedangDilayani).length
-
-  // Rekap per Sesi: pisahkan Asli vs Transfer vs Dilayani
-  const sesiMap: any = {}
-  data.forEach(d => {
-    const sesiName = d.rekonsiliasi_sesi?.sesi || 'Unknown'
-    if (!sesiMap[sesiName]) sesiMap[sesiName] = { daftar: 0, transfer: 0, dilayani: 0 }
-    if (isDaftarAsli(d)) sesiMap[sesiName].daftar++
-    else sesiMap[sesiName].transfer++
-    if (isSelesai(d)) sesiMap[sesiName].dilayani++
-  })
-
-  // Rekap per Tanggal (berdasarkan waktu_selesai)
-  const tanggalMap: any = {}
-  data.forEach(d => {
-    if (isSelesai(d) && d.waktu_selesai) {
-      const tgl = new Date(d.waktu_selesai).toLocaleDateString('id-ID', {
-        weekday: 'long', year: 'numeric', month: 'long', day: 'numeric'
-      })
-      tanggalMap[tgl] = (tanggalMap[tgl] || 0) + 1
-    }
-  })
-
-  // Rekap per Romo (dari snapshot peserta, hanya yang COMPLETED)
-  const romoMap: any = {}
-  data.forEach(d => {
-    if (isSelesai(d)) {
-      const romoName = (d.romo_nama && d.romo_nama.trim() !== '' && d.romo_nama !== '-')
-        ? d.romo_nama : 'Tidak Diketahui'
-      romoMap[romoName] = (romoMap[romoName] || 0) + 1
-    }
-  })
-
-  // Rekap per Ruang
-  const ruangMap: any = {}
-  data.forEach(d => {
-    if (isSelesai(d)) {
-      const ruangName = d.rekonsiliasi_ruang?.nama_ruang || 'Tidak Diketahui'
-      const nomorRuang = d.rekonsiliasi_ruang?.nomor_ruang || 999
-      if (!ruangMap[ruangName]) ruangMap[ruangName] = { count: 0, nomor: nomorRuang }
-      ruangMap[ruangName].count++
-    }
-  })
-
-  setRekap({
-    totalDaftar,
-    totalTransfer,
-    totalSemua,
-    totalWaiting,
-    totalDilayani,
-    totalSedangDilayani,
-    perSesi: Object.entries(sesiMap)
-      .map(([key, val]) => ({ name: key, ...(val as any) }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'id-ID')),
-    perTanggal: Object.entries(tanggalMap)
-      .map(([key, val]) => ({ name: key, count: val as number }))
-      .sort((a, b) => new Date(b.name).getTime() - new Date(a.name).getTime()),
-    perRomo: Object.entries(romoMap)
-      .map(([key, val]) => ({ name: key, count: val as number }))
-      .sort((a, b) => a.name.localeCompare(b.name, 'id-ID')),
-    perRuang: Object.entries(ruangMap)
-      .map(([key, val]: [string, any]) => ({ name: key, count: val.count, nomor: val.nomor }))
-      .sort((a, b) => a.nomor - b.nomor)
-  })
-}
 
   // --- HELPER CSV ---
   const formatCSVCell = (value: any) => {
@@ -238,12 +227,10 @@ function calculateRekap(data: PesertaDetail[]) {
     const str = String(value).replace(/"/g, '""')
     return `"${str}"`
   }
-
   const formatTime = (timeStr: string | null) => {
     if (!timeStr) return ''
     return new Date(timeStr).toLocaleString('id-ID')
   }
-
   const calculateDuration = (start: string | null, end: string | null) => {
     if (!start || !end) return ''
     const diffMs = new Date(end).getTime() - new Date(start).getTime()
@@ -254,45 +241,36 @@ function calculateRekap(data: PesertaDetail[]) {
     return hours > 0 ? `${hours}j ${mins}m` : `${mins}m`
   }
 
-  // --- EXPORT CSV ---
   function exportToCSV() {
     if (dataPeserta.length === 0) return alert('Tidak ada data untuk diexport')
-
     const headers = [
       'Nama Pekan', 'Kode Pekan', 'Hari', 'Tanggal Sesi', 'Nama Sesi',
-      'No. Antrian', 'Prefix', 'Priority', 'Nama Ruang', 'No. Ruang', 
-      'Nama Romo', 'Nama Petugas',  // ✅ Sekarang dari snapshot peserta
-      'Status Terakhir', 'Keterangan', 'Deferred Ready',
-      'Waktu Daftar', 'Waktu Waiting', 'Waktu Allocated', 'Waktu Called', 
+      'No. Antrian', 'Prefix', 'Priority', 'Nama Ruang', 'No. Ruang',
+      'Nama Romo', 'Nama Petugas',
+      'Asal', 'Status Terakhir', 'Keterangan', 'Deferred Ready',
+      'Waktu Daftar', 'Waktu Waiting', 'Waktu Allocated', 'Waktu Called',
       'Waktu Masuk', 'Waktu Deferred', 'Waktu Selesai', 'Durasi Pelayanan'
     ]
-
     const rows = dataPeserta.map(d => {
       const formattedAntrian = formatNomorAntrian(d)
       const prefix = d.is_priority ? 'P' : (d.prefix || 'A')
-      
       return [
         formatCSVCell(d.rekonsiliasi_sesi?.rekonsiliasi_pekan?.nama_pekan || '-'),
         formatCSVCell(d.rekonsiliasi_sesi?.rekonsiliasi_pekan?.kode_pekan || '-'),
         formatCSVCell(d.rekonsiliasi_sesi?.hari || '-'),
         formatCSVCell(d.rekonsiliasi_sesi?.tanggal ? new Date(d.rekonsiliasi_sesi.tanggal).toLocaleDateString('id-ID') : '-'),
         formatCSVCell(d.rekonsiliasi_sesi?.sesi || '-'),
-        
         formatCSVCell(formattedAntrian),
         formatCSVCell(prefix),
         formatCSVCell(d.is_priority ? 'Ya' : 'Tidak'),
-        
         formatCSVCell(d.rekonsiliasi_ruang?.nama_ruang || '-'),
         formatCSVCell(d.rekonsiliasi_ruang?.nomor_ruang || '-'),
-        
-        // ✅ PERBAIKAN: Ambil dari snapshot peserta
         formatCSVCell(d.romo_nama || '-'),
         formatCSVCell(d.petugas_nama || '-'),
-        
+        formatCSVCell(isDaftarAsli(d) ? 'ASLI' : 'TRANSFER'),
         formatCSVCell(d.status),
         formatCSVCell(d.keterangan || ''),
         formatCSVCell(d.deferred_ready ? 'Ya' : 'Tidak'),
-        
         formatCSVCell(formatTime(d.waktu_daftar)),
         formatCSVCell(formatTime(d.waktu_waiting)),
         formatCSVCell(formatTime(d.waktu_allocated)),
@@ -300,11 +278,9 @@ function calculateRekap(data: PesertaDetail[]) {
         formatCSVCell(formatTime(d.waktu_masuk)),
         formatCSVCell(formatTime(d.waktu_deferred)),
         formatCSVCell(formatTime(d.waktu_selesai)),
-        
         formatCSVCell(calculateDuration(d.waktu_masuk, d.waktu_selesai))
       ]
     })
-
     const csvContent = "\uFEFF" + headers.join(",") + "\n" + rows.map(e => e.join(",")).join("\n")
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
@@ -340,9 +316,7 @@ function calculateRekap(data: PesertaDetail[]) {
           >
             <option value="">-- Semua Pekan --</option>
             {pekanList.map(p => (
-              <option key={p.id_pekan} value={p.id_pekan}>
-                {p.nama_pekan} ({p.kode_pekan})
-              </option>
+              <option key={p.id_pekan} value={p.id_pekan}>{p.nama_pekan} ({p.kode_pekan})</option>
             ))}
           </select>
         </div>
@@ -369,17 +343,17 @@ function calculateRekap(data: PesertaDetail[]) {
         <>
           {/* KARTU RINGKASAN */}
           <div className="space-y-4">
-            {/* Info Box */}
             <div className="bg-blue-50 border-l-4 border-blue-500 p-4 text-sm text-blue-700">
-              <strong>ℹ️ Info:</strong> "Total Mendaftar" dihitung dari peserta yang mendaftar <strong>setelah sesi dibuka</strong> (waktu_daftar ≥ opened_at). 
-              Peserta hasil transfer dari sesi lain tidak dihitung.
+              <strong>ℹ️ Info:</strong> "Mendaftar Asli" = peserta yang lahir di sesi ini
+              (<code>id_sesi_asal = id_sesi</code>). Peserta hasil transfer dari sesi lain
+              dihitung terpisah sebagai "Ditransfer Masuk". Tidak lagi mengandalkan waktu.
             </div>
 
             <div className="grid grid-cols-1 md:grid-cols-5 gap-4">
               <div className="bg-gradient-to-br from-blue-500 to-blue-600 p-5 rounded-xl shadow-lg text-white">
                 <p className="text-blue-100 text-xs font-medium">Mendaftar Asli</p>
                 <p className="text-3xl font-bold mt-2">{rekap.totalDaftar}</p>
-                <p className="text-[10px] text-blue-200 mt-1">Daftar saat sesi dibuka</p>
+                <p className="text-[10px] text-blue-200 mt-1">Lahir di sesi ini</p>
               </div>
               <div className="bg-gradient-to-br from-orange-500 to-orange-600 p-5 rounded-xl shadow-lg text-white">
                 <p className="text-orange-100 text-xs font-medium">Ditransfer Masuk</p>
@@ -403,13 +377,12 @@ function calculateRekap(data: PesertaDetail[]) {
               </div>
             </div>
 
-            {/* Info Tambahan: Total di Database */}
             <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-3 text-sm text-yellow-800 flex justify-between items-center">
               <span>
-                📊 <strong>Total peserta di sesi ini:</strong> {rekap.totalSemua} orang 
+                📊 <strong>Total peserta di sesi ini:</strong> {rekap.totalSemua} orang
                 ({rekap.totalDaftar} mendaftar asli + {rekap.totalTransfer} hasil transfer)
               </span>
-            </div>  
+            </div>
           </div>
 
           {/* REKAP PER SESI */}
@@ -453,10 +426,9 @@ function calculateRekap(data: PesertaDetail[]) {
               </table>
             </div>
           </div>
-          
+
           {/* GRID: TANGGAL, ROMO, RUANG */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-            {/* Per Tanggal */}
             <div className="w-full overflow-x-auto pb-4">
               <div className="bg-white rounded-xl shadow-sm border border-gray-200">
                 <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
@@ -479,7 +451,6 @@ function calculateRekap(data: PesertaDetail[]) {
               </div>
             </div>
 
-            {/* ✅ PERBAIKAN: Per Romo - sekarang akan menampilkan data yang benar */}
             <div className="w-full overflow-x-auto pb-4">
               <div className="bg-white rounded-xl shadow-sm border border-gray-200">
                 <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
@@ -502,7 +473,6 @@ function calculateRekap(data: PesertaDetail[]) {
               </div>
             </div>
 
-            {/* ✅ BARU: Per Ruang */}
             <div className="w-full overflow-x-auto pb-4">
               <div className="bg-white rounded-xl shadow-sm border border-gray-200">
                 <div className="px-6 py-4 border-b border-gray-200 bg-gray-50">
@@ -542,14 +512,13 @@ function calculateRekap(data: PesertaDetail[]) {
                   <h3 className="text-lg font-semibold text-gray-900">📋 Detail Peserta ({dataPeserta.length} orang)</h3>
                   <p className="text-xs text-gray-500">← Geser horizontal untuk melihat semua kolom →</p>
                 </div>
-                
-                {/* ✅ PERBAIKAN: Container dengan scroll horizontal */}
                 <div className="overflow-x-auto max-w-full">
                   <table className="min-w-[1400px] divide-y divide-gray-200">
                     <thead className="bg-gray-50 sticky top-0">
                       <tr>
                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">No. Antrian</th>
                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Sesi</th>
+                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Asal</th>
                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ruang</th>
                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Romo</th>
                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Petugas</th>
@@ -572,6 +541,13 @@ function calculateRekap(data: PesertaDetail[]) {
                               {d.rekonsiliasi_sesi?.hari}, {d.rekonsiliasi_sesi?.tanggal ? new Date(d.rekonsiliasi_sesi.tanggal).toLocaleDateString('id-ID') : ''}
                             </div>
                           </td>
+                          <td className="px-4 py-3 text-sm whitespace-nowrap">
+                            <span className={`px-2 py-0.5 text-xs font-semibold rounded-full ${
+                              isDaftarAsli(d) ? 'bg-blue-100 text-blue-700' : 'bg-orange-100 text-orange-700'
+                            }`}>
+                              {isDaftarAsli(d) ? 'ASLI' : 'TRANSFER'}
+                            </span>
+                          </td>
                           <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">{d.rekonsiliasi_ruang?.nama_ruang || '-'}</td>
                           <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">{d.romo_nama || '-'}</td>
                           <td className="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">{d.petugas_nama || '-'}</td>
@@ -580,8 +556,7 @@ function calculateRekap(data: PesertaDetail[]) {
                               isSelesai(d) ? 'bg-green-100 text-green-800' :
                               isSedangDilayani(d) ? 'bg-blue-100 text-blue-800' :
                               d.status === 'WAITING' ? 'bg-gray-100 text-gray-800' :
-                              d.status === 'DEFERRED' ? 'bg-yellow-100 text-yellow-800' :
-                              'bg-gray-100 text-gray-800'
+                              d.status === 'DEFERRED' ? 'bg-yellow-100 text-yellow-800' : 'bg-gray-100 text-gray-800'
                             }`}>{d.status}</span>
                           </td>
                           <td className="px-4 py-3 text-sm text-gray-500 whitespace-nowrap">{formatTime(d.waktu_daftar)}</td>
